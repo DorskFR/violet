@@ -56,6 +56,7 @@ pub struct App {
 	lock: Option<std::fs::File>,
 	connectors: OnceLock<Arc<crate::connectors::Connectors>>,
 	pub auth: crate::auth::Auth,
+	pub scans: crate::scan::Scans,
 }
 
 impl App {
@@ -102,6 +103,7 @@ impl App {
 			lock,
 			connectors: OnceLock::new(),
 			auth,
+			scans: crate::scan::Scans::default(),
 		});
 		if fresh {
 			app.reindex()?;

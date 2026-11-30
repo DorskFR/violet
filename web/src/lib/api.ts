@@ -367,6 +367,44 @@ export type PrivateArea = { area: string; members: string[] };
 
 export type Areas = { private: PrivateArea[] };
 
+export type Scanner = { host: string; device: string; vendor: string; model: string; type: string };
+
+export type ScannerFailure = { host: string; error: string };
+
+export type Discovery = { scanners: Scanner[]; failed: ScannerFailure[] };
+
+export type ScanMode = 'color' | 'gray' | 'lineart';
+
+/** `sources` is empty when the device has a single one. */
+export type ScanCapabilities = {
+	resolutions: number[];
+	resolution: number;
+	modes: ScanMode[];
+	sources: string[];
+};
+
+export type ScanPage = { number: number; width: number; height: number; dpi: number };
+
+export type ScanSession = {
+	id: string;
+	pages: ScanPage[];
+	bytes: number;
+	scanning: boolean;
+	max_pages: number;
+	max_bytes: number;
+};
+
+/** What is left out stays as the device has it. */
+export type ScanRequest = {
+	host: string;
+	device: string;
+	resolution?: number;
+	mode?: ScanMode;
+	source?: string;
+};
+
+export type ScanFinished = { file: string; pages: number };
+
 /** `entry` is the journal entry to undo the change with; `null` when nothing had to change. */
 export type Changed<T> = T & { entry: string | null };
 
@@ -508,6 +546,12 @@ export function pageSrcset(
 	return widths.map((w) => `${pageUrl(id, page, w, version)} ${w}w`).join(', ');
 }
 
+const scan = (id: string) => `/api/scans/${encodeURIComponent(id)}`;
+
+export function scanPageUrl(id: string, page: number): string {
+	return `${scan(id)}/pages/${page}`;
+}
+
 export function fileUrl(id: string): string {
 	return `${doc(id)}/file`;
 }
@@ -625,6 +669,21 @@ export const api = {
 		request<{ entry: string }>('DELETE', `${user(name)}/tokens/${encodeURIComponent(token)}`),
 	areas: () => request<Areas>('GET', '/api/areas'),
 	saveAreas: (areas: Areas) => request<{ entry: string }>('PUT', '/api/areas', areas),
+	scanners: () => request<Discovery>('GET', '/api/scanners'),
+	scannerOptions: (host: string, device: string) =>
+		request<ScanCapabilities>(
+			'GET',
+			`/api/scanners/options?${new URLSearchParams({ host, device })}`,
+		),
+	scannerHosts: () => request<{ hosts: string[] }>('GET', '/api/scanners/hosts'),
+	saveScannerHosts: (hosts: string[]) =>
+		request<{ hosts: string[] }>('PUT', '/api/scanners/hosts', { hosts }),
+	startScan: () => request<ScanSession>('POST', '/api/scans'),
+	scanSession: (id: string) => request<ScanSession>('GET', scan(id)),
+	scanPage: (id: string, page: ScanRequest) =>
+		request<ScanSession>('POST', `${scan(id)}/pages`, page),
+	finishScan: (id: string) => request<ScanFinished>('POST', `${scan(id)}/finish`),
+	discardScan: (id: string) => request<{ id: string; discarded: boolean }>('DELETE', scan(id)),
 };
 
 export function errorMessage(e: unknown, fallback: string): string {

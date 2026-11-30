@@ -22,6 +22,7 @@ PDFs, scans, photos, office files and emails go into `inbox/`. A vision model be
 - Every change is journaled; any of them can be undone from the Activity page.
 - Plain files are the source of truth: `.index.sqlite` (full-text search, facets) is rebuilt from the sidecars with `violet reindex`.
 - Works without a model: files are indexed by their text layer and filed under `Unsorted`.
+- Scans straight into the inbox from any scanner `saned` shares on the network ([docs/scanning.md](docs/scanning.md)).
 
 ## Quick start
 
@@ -61,7 +62,7 @@ Open http://localhost:8080. Filed documents appear within seconds per text page;
 | `VIOLET_SETUP_TOKEN` | generated | Token that creates the first admin; without it violet writes one to `.setup-token` in the library, printed by `violet setup-token` |
 | `VIOLET_TRUSTED_PROXIES` | unset | Addresses or CIDR blocks whose `X-Forwarded-For` is believed for the login rate limit |
 
-Library layout: [crates/violet-core/src/library.rs](crates/violet-core/src/library.rs). HTTP API: [docs/api.md](docs/api.md).
+Library layout: [crates/violet-core/src/library.rs](crates/violet-core/src/library.rs). HTTP API: [docs/api.md](docs/api.md). Scanning from SANE scanners: [docs/scanning.md](docs/scanning.md).
 
 ## Usage
 

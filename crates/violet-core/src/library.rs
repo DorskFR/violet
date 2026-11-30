@@ -16,6 +16,7 @@ use uuid::Uuid;
 /// <root>/.journal.jsonl                 one Entry per line, append-only
 /// <root>/.index.sqlite                  index, jobs; rebuildable from sidecars except jobs
 /// <root>/.connectors.sqlite            what connectors saved to sign in with, and their last runs
+/// <root>/.scanners.json                the SANE daemons an admin lets violet scan from
 /// <root>/.passkeys.key                  the key of decoy passkeys, so they survive restarts
 /// <root>/.setup-token                   creates the first admin; gone once there is one
 /// <root>/.pending.json                  the change in progress, rolled back if it never finished
@@ -465,7 +466,7 @@ fn temp_sibling(path: &Path) -> PathBuf {
 	path.with_file_name(format!(".tmp-{}", Uuid::new_v4().simple()))
 }
 
-pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> crate::Result<()> {
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> crate::Result<()> {
 	let temp = temp_sibling(path);
 	let written = (|| {
 		let mut file = fs::File::create(&temp)?;

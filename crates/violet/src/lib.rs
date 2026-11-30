@@ -13,6 +13,7 @@ pub mod mail;
 pub mod ops;
 pub mod passkeys;
 pub mod pipeline;
+pub mod scan;
 pub mod users;
 pub mod watcher;
 

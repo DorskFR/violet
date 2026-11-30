@@ -30,7 +30,7 @@ use crate::app::blocking;
 use crate::auth::{Areas, Role, Scope, User};
 use crate::login::{self, check_password};
 use crate::ops::{self, Patch};
-use crate::{App, Error, Result, pipeline, users};
+use crate::{App, Error, Result, pipeline, scan, users};
 
 const UPLOAD_LIMIT: usize = 200 * 1024 * 1024;
 const DEFAULT_PAGE_SIDE: u32 = 1200;
@@ -63,6 +63,7 @@ impl IntoResponse for Error {
 			Self::Unauthorized(_) => StatusCode::UNAUTHORIZED,
 			Self::Forbidden(_) => StatusCode::FORBIDDEN,
 			Self::TooMany(_) => StatusCode::TOO_MANY_REQUESTS,
+			Self::Unavailable(_) => StatusCode::BAD_GATEWAY,
 			Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
 		};
 		if status.is_server_error() {
@@ -125,6 +126,14 @@ pub fn router(app: Arc<App>) -> Router {
 		.route("/connectors/{name}/login", post(connector_login))
 		.route("/connectors/{name}/login/code", post(connector_code))
 		.route("/connectors/items/{id}/refetch", post(connector_refetch))
+		.route("/scanners", get(scanners))
+		.route("/scanners/hosts", get(scanner_hosts).put(set_scanner_hosts))
+		.route("/scanners/options", get(scanner_options))
+		.route("/scans", post(scan_create))
+		.route("/scans/{id}", get(scan_view).delete(scan_discard))
+		.route("/scans/{id}/pages", post(scan_page))
+		.route("/scans/{id}/pages/{page}", get(scan_thumbnail))
+		.route("/scans/{id}/finish", post(scan_finish))
 		.route("/me", get(me))
 		.route("/users", get(list_users).post(add_user))
 		.route("/users/{name}", patch(update_user).delete(remove_user))
@@ -989,6 +998,122 @@ async fn connector_refetch(
 		})
 		.await?,
 	))
+}
+
+async fn scanners(
+	State(app): AppState,
+	Extension(user): Extension<User>,
+) -> Result<Json<scan::Discovery>> {
+	writer(&user)?;
+	Ok(Json(scan::discover(&app).await?))
+}
+
+#[derive(serde::Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScannerHosts {
+	hosts: Vec<String>,
+}
+
+async fn scanner_hosts(
+	State(app): AppState,
+	Extension(user): Extension<User>,
+) -> Result<Json<ScannerHosts>> {
+	admin(&user)?;
+	let hosts = blocking(&app, scan::hosts).await?;
+	Ok(Json(ScannerHosts {
+		hosts: hosts.iter().map(ToString::to_string).collect(),
+	}))
+}
+
+async fn set_scanner_hosts(
+	State(app): AppState,
+	Extension(user): Extension<User>,
+	JsonBody(body): JsonBody<ScannerHosts>,
+) -> Result<Json<ScannerHosts>> {
+	admin(&user)?;
+	let hosts = blocking(&app, move |app| scan::set_hosts(app, &body.hosts)).await?;
+	Ok(Json(ScannerHosts {
+		hosts: hosts.iter().map(ToString::to_string).collect(),
+	}))
+}
+
+#[derive(Deserialize)]
+struct ScannerQuery {
+	host: String,
+	device: String,
+}
+
+async fn scanner_options(
+	State(app): AppState,
+	Extension(user): Extension<User>,
+	query: Result<Query<ScannerQuery>, QueryRejection>,
+) -> Result<Json<scan::Capabilities>> {
+	writer(&user)?;
+	let Query(query) = query.map_err(|error| Error::Invalid(error.body_text()))?;
+	Ok(Json(
+		scan::capabilities(&app, &query.host, &query.device).await?,
+	))
+}
+
+async fn scan_create(
+	State(app): AppState,
+	Extension(user): Extension<User>,
+) -> Result<(StatusCode, Json<scan::SessionView>)> {
+	Ok((StatusCode::CREATED, Json(app.scans.create(&user)?)))
+}
+
+async fn scan_view(
+	State(app): AppState,
+	Extension(user): Extension<User>,
+	Path(raw): Path<String>,
+) -> Result<Json<scan::SessionView>> {
+	writer(&user)?;
+	Ok(Json(app.scans.view(id(&raw)?, &user)?))
+}
+
+async fn scan_page(
+	State(app): AppState,
+	Extension(user): Extension<User>,
+	Path(raw): Path<String>,
+	JsonBody(body): JsonBody<scan::ScanRequest>,
+) -> Result<Json<scan::SessionView>> {
+	Ok(Json(scan::scan_page(&app, &user, id(&raw)?, body).await?))
+}
+
+async fn scan_thumbnail(
+	State(app): AppState,
+	Extension(user): Extension<User>,
+	Path((raw, page)): Path<(String, String)>,
+) -> Result<Response> {
+	writer(&user)?;
+	let page: usize = number("page", &page)?;
+	let jpeg = app.scans.thumbnail(id(&raw)?, &user, page)?;
+	Ok((
+		[
+			(CONTENT_TYPE, HeaderValue::from_static("image/jpeg")),
+			(CACHE_CONTROL, HeaderValue::from_static("private, no-store")),
+		],
+		jpeg,
+	)
+		.into_response())
+}
+
+async fn scan_finish(
+	State(app): AppState,
+	Extension(user): Extension<User>,
+	Path(raw): Path<String>,
+) -> Result<Json<scan::Finished>> {
+	Ok(Json(scan::finish(&app, &user, id(&raw)?).await?))
+}
+
+async fn scan_discard(
+	State(app): AppState,
+	Extension(user): Extension<User>,
+	Path(raw): Path<String>,
+) -> Result<Json<serde_json::Value>> {
+	let id = id(&raw)?;
+	app.scans.discard(id, &user)?;
+	Ok(Json(json!({ "id": id, "discarded": true })))
 }
 
 async fn me(

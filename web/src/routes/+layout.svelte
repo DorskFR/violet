@@ -109,6 +109,12 @@
 			? [
 					...base,
 					{
+						href: resolve('/scan'),
+						label: 'Scan',
+						icon: 'image' as const,
+						current: path.startsWith('/scan'),
+					},
+					{
 						href: resolve('/settings'),
 						label: 'Settings',
 						icon: 'settings' as const,

@@ -36,6 +36,16 @@ Errors are `{"error": "<message>"}` with a 4xx/5xx status; a 429 carries `Retry-
 | POST | `/api/connectors/:name/login` | | `{name, auth, prompt}`; 409 when the site refuses the sign-in, 400 for a kind that signs in by itself |
 | POST | `/api/connectors/:name/login/code` | `{code}` | `{name, auth, prompt}`; 400 when the code is refused, 409 when no sign-in waits for one |
 | POST | `/api/connectors/items/:id/refetch` | | the forgotten `ConnectorItem`; 404 when there is no such record |
+| GET | `/api/scanners` | | `{scanners: [Scanner], failed: [{host, error}]}` |
+| GET | `/api/scanners/options` | `host, device` | `{resolutions: [dpi], resolution, modes: [mode], sources: [string]}` |
+| GET | `/api/scanners/hosts` | | `{hosts: ["host:port"]}`; admins only |
+| PUT | `/api/scanners/hosts` | `{hosts: ["host[:port]"]}` | `{hosts: ["host:port"]}`; admins only |
+| POST | `/api/scans` | | 201 `ScanSession`; 409 when too many are open |
+| GET | `/api/scans/:id` | | `ScanSession` |
+| POST | `/api/scans/:id/pages` | `{host, device, resolution?, mode?, source?}` | `ScanSession` with the new page |
+| GET | `/api/scans/:id/pages/:n` | | JPEG thumbnail of page `n` |
+| POST | `/api/scans/:id/finish` | | `{file, pages}` (one PDF written to `inbox/`) |
+| DELETE | `/api/scans/:id` | | `{id, discarded: true}` |
 | GET | `/api/auth` | | `{mode, setup, user: Me\|null}` (below); always public |
 | POST | `/api/auth/setup/start` | `{name, token}` | `{ceremony, options: {publicKey}}` |
 | POST | `/api/auth/setup/finish` | `{ceremony, credential, token}` | `Me` and the session cookie |
@@ -93,7 +103,7 @@ name. `Hit.snippet` is HTML with only `<mark>` tags; everything else is escaped.
 `entry` is the id of the journal entry the change wrote, to pass to `/api/activity/:id/undo`.
 It is `null` for a PATCH, a reanalyze or a reread that changes nothing. Errors use 400 (bad input, including an id that
 is not a UUID), 401 (no user, below), 403 (cross-site, a read-only token, or not an admin), 404,
-409 (undo refused), 415 (wrong `Content-Type`) and 500.
+409 (undo refused), 415 (wrong `Content-Type`), 500 and 502 (a scanner failed or did not answer).
 
 Requests that change something (POST, PATCH, DELETE) are refused with 403 when
 `Sec-Fetch-Site` is `cross-site`, or when an `Origin` header is present and does not name the
@@ -282,6 +292,38 @@ it, and a refused code can be sent again. A successful sign-in starts a run. Ref
 the record and starts a run, which fetches the document again if the site still lists it. No
 password, cookie or saved sign-in state is ever part of an answer. The connector records are
 not rebuilt by `violet reindex`.
+
+Scanning ([docs/scanning.md](scanning.md)) reads pages from SANE daemons (`saned`) and puts
+them in the inbox as one PDF, which is then filed like an upload, with the scanning user as its
+uploader. Every scanning endpoint needs the `write` scope. The daemons are a server setting:
+`/api/scanners/hosts` is for admins only (403 otherwise), and the server connects to no host
+that is not on that list, so `host` in a request must be one of them (404 otherwise). A host is
+`host[:port]`, the port 6566 when left out, an IPv6 address in brackets; `PUT` replaces the
+whole list (at most 32), drops duplicates and empty entries, and answers 400 for anything that
+is not a host. The list is kept in `.scanners.json` at the library root, outside the journal.
+
+`/api/scanners` asks every host at once and waits a few seconds at most, so a machine that
+sleeps is listed in `failed` with the reason instead of holding the answer. A `Scanner` is
+`{host, device, vendor, model, type}`; `device` is the SANE name (`pixma:04A91912_…`).
+A request naming a device its host did not list is a 404. `options` opens the device and says
+what it offers: `modes` among `color`, `gray` and `lineart` (lineart also on a device that only
+offers a 1-bit gray), `resolutions` up to 600 dpi, `resolution` the one closest to 300, and
+`sources` as the device names them (`Flatbed`, `Automatic Document Feeder`, …; empty when it
+has one). A page request leaves out what should stay as the device has it; `resolution` is
+rounded to the closest one offered, `source` must be one of `sources`, and 400 answers a mode or
+a source the device does not have.
+
+A scan session collects pages in memory, for its creator only (404 for anyone else): at most
+100 pages and 256 MB, and one page at a time (409 while one is being scanned). A page takes up
+to a few minutes; the answer comes when it is read. `ScanSession` is `{id, pages: [{number,
+width, height, dpi}], bytes, scanning, max_pages, max_bytes}`. A page whose image would take more
+than 160 MB is refused (400; lower the resolution). The device being busy, jammed, out of paper
+or open is a 409, a host that does not answer, a daemon that asks for a password (not
+supported) or one that breaks the protocol a 502. `finish` makes one PDF of the pages, each of
+the size it was scanned at, gray and colour pages as JPEG and lineart as 1-bit, writes it to
+`inbox/Scan <date> <time>.pdf` (UTC) and ends the session; it answers 400 for a session without
+pages. `DELETE` drops the session and its pages. A session left alone for an hour is dropped;
+nothing of it is kept after a restart.
 
 ## Users
 

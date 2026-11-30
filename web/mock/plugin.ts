@@ -4,6 +4,7 @@ import type { LoginMode } from '../src/lib/api.ts';
 import { type Answer, COOKIE, MockAuth } from './auth.ts';
 import { MockConnectors } from './connectors.ts';
 import { pagePng } from './png.ts';
+import { MockScanners } from './scanners.ts';
 import { MockError, MockStore } from './store.ts';
 
 async function readBody(req: IncomingMessage): Promise<Buffer> {
@@ -34,6 +35,7 @@ async function route(
 	store: MockStore,
 	auth: MockAuth,
 	connectors: MockConnectors,
+	scanners: MockScanners,
 	req: IncomingMessage,
 	res: ServerResponse,
 ) {
@@ -48,6 +50,7 @@ async function route(
 		const body = await json();
 		auth.reset({ mode: body.mode as LoginMode | undefined, setup: body.setup === true });
 		connectors.reset();
+		scanners.reset();
 		return answer(res, { status: 204, cookie: null });
 	}
 	auth.checkCsrf(method, req.headers);
@@ -103,6 +106,38 @@ async function route(
 			}
 		}
 	}
+	if (parts[0] === 'scanners') {
+		const me = auth.viewer(req.headers) ?? undefined;
+		if (method === 'GET' && !parts[1]) return send(res, 200, scanners.list(me));
+		if (method === 'GET' && parts[1] === 'options') {
+			const q = url.searchParams;
+			return send(res, 200, scanners.options(q.get('host'), q.get('device'), me));
+		}
+		if (method === 'GET' && parts[1] === 'hosts') return send(res, 200, scanners.getHosts(me));
+		if (method === 'PUT' && parts[1] === 'hosts') {
+			return send(res, 200, scanners.putHosts(await json(), me));
+		}
+	}
+	if (parts[0] === 'scans') {
+		const me = auth.viewer(req.headers) ?? undefined;
+		const [, id, sub, n] = parts;
+		if (method === 'POST' && !id) return send(res, 201, scanners.start(me));
+		if (method === 'GET' && id && !sub) return send(res, 200, scanners.get(id, me));
+		if (method === 'DELETE' && id && !sub) return send(res, 200, scanners.discard(id, me));
+		if (method === 'POST' && id && sub === 'pages' && !n) {
+			return send(res, 200, await scanners.scan(id, await json(), me));
+		}
+		if (method === 'GET' && id && sub === 'pages' && n) {
+			const png = pagePng(scanners.seed(id, Number(n), me), 400, 0);
+			res.writeHead(200, { 'content-type': 'image/png' }).end(png);
+			return;
+		}
+		if (method === 'POST' && id && sub === 'finish') {
+			const done = scanners.finish(id, me);
+			store.upload(1);
+			return send(res, 200, done);
+		}
+	}
 	if (parts[0] === 'documents' && parts[1]) {
 		const id = parts[1];
 		const sub = parts[2];
@@ -146,6 +181,7 @@ async function route(
 export function mockBackend(): Plugin {
 	const store = new MockStore();
 	const connectors = new MockConnectors();
+	const scanners = new MockScanners(Number(process.env.VIOLET_MOCK_SCAN_MS ?? 2500));
 	const mode = process.env.VIOLET_MOCK_LOGIN as LoginMode | undefined;
 	const auth = new MockAuth((...args) => store.recordSettings(...args), {
 		mode,
@@ -156,7 +192,7 @@ export function mockBackend(): Plugin {
 		configureServer(server) {
 			server.middlewares.use((req, res, next) => {
 				if (!req.url?.startsWith('/api/')) return next();
-				route(store, auth, connectors, req, res).catch((e: unknown) => {
+				route(store, auth, connectors, scanners, req, res).catch((e: unknown) => {
 					if (e instanceof MockError) send(res, e.status, { error: e.message });
 					else send(res, 500, { error: e instanceof Error ? e.message : 'mock backend failed' });
 				});

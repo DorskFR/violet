@@ -442,6 +442,16 @@ async fn serve(app: Arc<App>, listen: SocketAddr) -> anyhow::Result<()> {
 	}
 	let watching = tokio::spawn(watcher::watch(app.clone(), watcher::Settings::default()));
 	let working = tokio::spawn(watcher::work(app.clone()));
+	let sweeping = tokio::spawn({
+		let app = app.clone();
+		async move {
+			let mut every = tokio::time::interval(Duration::from_secs(5 * 60));
+			loop {
+				every.tick().await;
+				app.scans.sweep();
+			}
+		}
+	});
 	let listener = tokio::net::TcpListener::bind(listen)
 		.await
 		.with_context(|| format!("cannot listen on {listen}"))?;
@@ -460,6 +470,7 @@ async fn serve(app: Arc<App>, listen: SocketAddr) -> anyhow::Result<()> {
 	.await?;
 	watching.abort();
 	working.abort();
+	sweeping.abort();
 	for task in connecting {
 		task.abort();
 	}
