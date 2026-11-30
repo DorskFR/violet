@@ -12,14 +12,15 @@ use violet::auth::{AuthConfig, LoginMode, Role, Scope};
 use violet::login;
 use violet::ops::{self, Patch};
 use violet::pipeline::{self, Outcome};
-use violet::{App, Models, http, users, watcher};
+use violet::{App, Models, Server, http, users, watcher};
 use violet_core::{Query, naming};
 use violet_model::ModelConfig;
 
 #[derive(Parser)]
 #[command(version, about)]
 struct Cli {
-	/// Library root, holding inbox/, library/ and the index.
+	/// Root holding the users file, the server settings and users/<name>/, the library of each
+	/// user.
 	#[arg(
 		long,
 		global = true,
@@ -279,32 +280,35 @@ fn expiry(value: &str) -> Result<OffsetDateTime, String> {
 		.map_err(|_| format!("{value} is not an RFC 3339 time or a YYYY-MM-DD date"))
 }
 
-fn user_command(app: &App, command: UserCommand) -> anyhow::Result<()> {
-	let by = app.auth.local()?;
+fn user_command(server: &Server, command: UserCommand) -> anyhow::Result<()> {
 	let check = users::NO_CHECK;
-	let entry = match command {
-		UserCommand::List => {
-			let Some(listed) = users::list(app)? else {
-				println!("no users file: every request runs as the implicit admin");
-				return Ok(());
-			};
-			for user in listed {
-				let tokens: Vec<String> = user
-					.tokens
-					.iter()
-					.map(|token| format!("{}:{:?}", token.name, token.scope).to_lowercase())
-					.collect();
-				println!(
-					"{}\t{:?}\t{}\t{}\t{}",
-					user.name,
-					user.role,
-					if user.password { "password" } else { "-" },
-					user.passkeys.join(","),
-					tokens.join(",")
-				);
-			}
+	if let UserCommand::List = command {
+		let Some(listed) = users::list(&server.auth)? else {
+			println!("no users file: every request runs as the implicit admin");
 			return Ok(());
+		};
+		for user in listed {
+			let tokens: Vec<String> = user
+				.tokens
+				.iter()
+				.map(|token| format!("{}:{:?}", token.name, token.scope).to_lowercase())
+				.collect();
+			println!(
+				"{}\t{:?}\t{}\t{}\t{}",
+				user.name,
+				user.role,
+				if user.password { "password" } else { "-" },
+				user.passkeys.join(","),
+				tokens.join(",")
+			);
 		}
+		return Ok(());
+	}
+	let app = library_of(server)?;
+	let app = &app;
+	let by = server.auth.local()?;
+	let entry = match command {
+		UserCommand::List => unreachable!("listed above"),
 		UserCommand::Add {
 			name,
 			role,
@@ -337,6 +341,18 @@ fn user_command(app: &App, command: UserCommand) -> anyhow::Result<()> {
 	};
 	eprintln!("{}\t{}", entry.id, entry.summary);
 	Ok(())
+}
+
+/// The library the command line works in: that of `VIOLET_USER` (or the OS user), which must
+/// be a user once there is a users file, else that of the implicit admin.
+fn library_of(server: &Server) -> anyhow::Result<Arc<App>> {
+	let local = server.auth.local()?;
+	if let (Some(users), Some(name)) = (server.auth.users()?, &local.name)
+		&& users.get(name).is_none()
+	{
+		bail!("{name} is not a user: set VIOLET_USER to the user whose library this is");
+	}
+	Ok(server.tenant_of(&local)?)
 }
 
 /// A password from standard input, hashed; one final line break is not part of it.
@@ -431,24 +447,24 @@ async fn shutdown() {
 	}
 }
 
-async fn serve(app: Arc<App>, listen: SocketAddr) -> anyhow::Result<()> {
-	let connecting = violet::connectors::start(&app)?;
-	let recovered = watcher::recover(&app)?;
-	if recovered > 0 {
-		tracing::info!(recovered, "jobs put back in the queue");
+async fn serve(server: Arc<Server>, listen: SocketAddr) -> anyhow::Result<()> {
+	if server.auth.needs_setup()? {
+		server.auth.setup_token()?;
 	}
-	if app.auth.needs_setup()? {
-		app.auth.setup_token()?;
-	}
-	let watching = tokio::spawn(watcher::watch(app.clone(), watcher::Settings::default()));
-	let working = tokio::spawn(watcher::work(app.clone()));
+	server.serve(watcher::Settings::default())?;
 	let sweeping = tokio::spawn({
-		let app = app.clone();
+		let server = server.clone();
 		async move {
 			let mut every = tokio::time::interval(Duration::from_secs(5 * 60));
 			loop {
 				every.tick().await;
-				app.scans.sweep();
+				server.scans.sweep();
+				let syncing = server.clone();
+				match tokio::task::spawn_blocking(move || syncing.sync()).await {
+					Ok(Err(error)) => tracing::error!(%error, "the libraries of the users"),
+					Err(error) => tracing::error!(%error, "the libraries of the users"),
+					Ok(Ok(())) => {}
+				}
 			}
 		}
 	});
@@ -457,23 +473,19 @@ async fn serve(app: Arc<App>, listen: SocketAddr) -> anyhow::Result<()> {
 		.with_context(|| format!("cannot listen on {listen}"))?;
 	tracing::info!(
 		%listen,
-		library = %app.library.root().display(),
-		vision = app.vision.is_some(),
-		text = app.text.is_some(),
+		root = %server.root().display(),
+		vision = server.has_vision(),
+		text = server.has_text(),
 		"serving"
 	);
 	axum::serve(
 		listener,
-		http::router(app).into_make_service_with_connect_info::<SocketAddr>(),
+		http::router(server.clone()).into_make_service_with_connect_info::<SocketAddr>(),
 	)
 	.with_graceful_shutdown(shutdown())
 	.await?;
-	watching.abort();
-	working.abort();
 	sweeping.abort();
-	for task in connecting {
-		task.abort();
-	}
+	server.stop();
 	Ok(())
 }
 
@@ -626,24 +638,29 @@ async fn main() -> anyhow::Result<()> {
 	);
 	let sign_in = sign_in(&cli.sign_in)?;
 	let models = models(&cli.model)?;
-	let app = if reads_only {
-		App::open_read_only(&cli.library, models)
+	let server = if reads_only {
+		Server::open_read_only(&cli.library, models)
 	} else {
-		App::open(&cli.library, models)
+		Server::open(&cli.library, models)
 	}
 	.with_context(|| format!("cannot open the library at {}", cli.library.display()))?;
-	app.auth.configure(sign_in)?;
+	server.auth.configure(sign_in)?;
+	let app = match &cli.command {
+		Command::Serve { .. } | Command::SetupToken | Command::User { .. } => None,
+		_ => Some(library_of(&server)?),
+	};
+	let app = || app.clone().context("no library for this command");
 	match cli.command {
-		Command::Serve { listen } => serve(app, listen).await?,
-		Command::Ingest { files } => ingest(&app, &files).await?,
-		Command::Reindex => reindex(&app)?,
+		Command::Serve { listen } => serve(server, listen).await?,
+		Command::Ingest { files } => ingest(&app()?, &files).await?,
+		Command::Reindex => reindex(app()?.as_ref())?,
 		Command::Search { query, json } => {
 			let mut query = Query {
 				text: Some(query),
 				..Query::default()
 			};
 			violet_model::understand(&mut query);
-			let result = app.index().search(&query)?;
+			let result = app()?.index().search(&query)?;
 			if json {
 				println!("{}", serde_json::to_string_pretty(&result)?);
 			} else {
@@ -664,12 +681,13 @@ async fn main() -> anyhow::Result<()> {
 				.iter()
 				.map(|group| page_group(group))
 				.collect::<anyhow::Result<Vec<_>>>()?;
+			let app = app()?;
 			for id in ops::split(&app, id, &groups)?.result.documents {
 				print_document(&ops::document(&app, id)?);
 			}
 		}
 		Command::Rotate { id, pages, degrees } => {
-			print_document(&ops::rotate(&app, id, &pages, degrees)?.result);
+			print_document(&ops::rotate(app()?.as_ref(), id, &pages, degrees)?.result);
 		}
 		Command::Move {
 			id,
@@ -689,19 +707,20 @@ async fn main() -> anyhow::Result<()> {
 				tags,
 				facts: None,
 			};
-			print_document(&ops::update(&app, id, patch)?.result);
+			print_document(&ops::update(app()?.as_ref(), id, patch)?.result);
 		}
-		Command::Reread { ids } => reread(&app, &ids).await?,
-		Command::Reanalyze { ids, all, since } => reanalyze(&app, ids, all, since).await?,
-		Command::Undo { entry } => println!("{}", ops::undo(&app, entry)?.summary),
-		Command::User { command } => user_command(&app, command)?,
+		Command::Reread { ids } => reread(&app()?, &ids).await?,
+		Command::Reanalyze { ids, all, since } => reanalyze(&app()?, ids, all, since).await?,
+		Command::Undo { entry } => println!("{}", ops::undo(app()?.as_ref(), entry)?.summary),
+		Command::User { command } => user_command(&server, command)?,
 		Command::SetupToken => {
-			if !app.auth.needs_setup()? {
+			if !server.auth.needs_setup()? {
 				bail!("the library is set up already, or VIOLET_LOGIN is off");
 			}
-			println!("{}", app.auth.setup_token()?);
+			println!("{}", server.auth.setup_token()?);
 		}
 		Command::Status => {
+			let app = app()?;
 			let model = app.model_status().await;
 			let status = ops::status(&app, model)?;
 			println!("violet {}", status.version);

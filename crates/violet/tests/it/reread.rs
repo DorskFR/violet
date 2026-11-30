@@ -224,7 +224,7 @@ async fn a_legacy_office_file_is_replaced_over_http_and_undo_brings_it_back() {
 	let before = harness.documents();
 	let entries = harness.entries().len();
 	let http = Http {
-		router: violet::http::router(harness.app.clone()),
+		router: violet::http::router(harness.server.clone()),
 	};
 	let uri = format!("/api/documents/{id}/replace");
 

@@ -29,8 +29,8 @@ Errors are `{"error": "<message>"}` with a 4xx/5xx status; a 429 carries `Retry-
 | POST | `/api/mail/processed/:id/reprocess` | | the forgotten `ProcessedMail`; 404 when there is no such record |
 | GET | `/api/connectors` | | `{connectors: [Connector], items: [ConnectorItem]}` |
 | GET | `/api/connectors/kinds` | | `{kinds: [ConnectorKind]}` |
-| POST | `/api/connectors` | `ConnectorInput` | 201 the `Connector`; 400 when it does not add up, 403 when a member names another owner, 409 when the name is taken |
-| PUT | `/api/connectors/:name` | `ConnectorInput` | the `Connector`; 400 when it does not add up, 403 when a member names another owner |
+| POST | `/api/connectors` | `ConnectorInput` | 201 the `Connector`; 400 when it does not add up, 409 when the name is taken |
+| PUT | `/api/connectors/:name` | `ConnectorInput` | the `Connector`; 400 when it does not add up |
 | DELETE | `/api/connectors/:name` | | `{name, removed: true}` |
 | POST | `/api/connectors/:name/run` | | 202 `{name, started: true}`; 404 when there is no such connector |
 | POST | `/api/connectors/:name/login` | | `{name, auth, prompt}`; 409 when the site refuses the sign-in, 400 for a kind that signs in by itself |
@@ -70,8 +70,6 @@ Errors are `{"error": "<message>"}` with a 4xx/5xx status; a 429 carries `Retry-
 | PUT | `/api/users/:name/password` | `{password}` | `{entry}` |
 | POST | `/api/users/:name/tokens` | `{name, scope, expires?}` | `{token, entry}`; `token` is shown this once |
 | DELETE | `/api/users/:name/tokens/:token` | | `{entry}` |
-| GET | `/api/areas` | | `{private: [{area, members}]}` |
-| PUT | `/api/areas` | `{private: [{area, members}]}` | `{entry}` |
 
 Search `q`: every word or quoted phrase must appear in the document (metadata or pages), in any
 case and with or without accents. Words of three letters or fewer match whole words only, longer
@@ -207,9 +205,9 @@ is filed under its name, tagged `no-text`.
 
 Mailboxes ([docs/mail.md](mail.md)) are connectors of the kind `imap`: they are added, edited,
 removed and run through `/api/connectors`, and `/api/mail` is a view of the mails they
-handled. It needs the `write` scope and is scoped like connectors: an admin gets the mails of
-every mailbox, those recorded under a name that is no connector any more included; anyone else
-those of their own `imap` connectors, and reprocess answers 404 for any other mail.
+handled. It needs the `write` scope and is scoped like connectors: everyone, admins included,
+gets the mails of the mailboxes of their own library, those recorded under a name that is no
+connector any more included, and reprocess answers 404 for a mail of another library.
 `processed` lists the 50 newest: `{id, account, folder, uidvalidity, uid, message_id, sender,
 subject, received, status, files, detail, error, processed_at}`, `account` the name of the
 connector, `status` one of `ingested`, `skipped` (`detail` says why) and `failed` (`error`); an
@@ -221,15 +219,14 @@ and its state (`running`, `last_run`, `last_error`, `last_report`, `counts`) is 
 job queue they live only in `.index.sqlite`.
 
 Connectors ([docs/connectors.md](connectors.md)) are added, edited and removed here. Every
-connector endpoint needs the `write` scope (403 for a read-only token). A connector belongs to
-its owner, the user who added it unless an admin chose another: members see and change their
-own only, and any other one answers 404
-as if it were not there; admins see and change all of them.
+connector endpoint needs the `write` scope (403 for a read-only token). A connector is in the
+library of the user who added it and brings documents into that library's inbox only: everyone,
+admins included, sees and changes the connectors of their own library, and one of another
+library answers 404 as if it were not there.
 
-`Connector` is `{name, kind, owner, username, password_set, schedule, utc_offset, area, tags,
+`Connector` is `{name, kind, username, password_set, schedule, utc_offset, area, tags,
 options, next_run, running, last_run, last_success, last_error, last_report, auth, prompt,
-counts: {ingested, skipped, failed}}`. `owner` is the user it belongs to, for whom its documents
-are filed (`null` in a library without users); `password_set` is always `true`, the password
+counts: {ingested, skipped, failed}}`. `password_set` is always `true`, the password
 itself is never part of an answer; `schedule` is as written, its clock times in `utc_offset`
 (`+09:00`); `last_report` is `{listed, ingested, skipped, failed, errors}` of the last run that
 got as far as listing, times are RFC 3339 or `null`. `auth` is `ready`, `needs_code` (a
@@ -241,14 +238,12 @@ in at each run, `login` answers 400 for it, its `last_report` counts mails (`lis
 (`ingested`), its `counts` are its mails, and what it handled is in `/api/mail`, not in
 `items`. `items` lists the 50 newest handled remote documents, `{id, connector, remote_id, sha256,
 title, date, status, detail, error, fetched_at}`, `status` one of `ingested`, `skipped`
-(`detail` says why) and `failed` (`error`): for an admin those of every connector, removed
-ones included, for a member those of their connectors.
+(`detail` says why) and `failed` (`error`): those of every connector of the library, removed
+ones included.
 
-`ConnectorInput` is `{name, kind, owner?, username, password, schedule, utc_offset?, area?,
-tags?, options?}`. `owner` is for an admin: any existing user (400 for an unknown one), on
-`POST` and on `PUT`; left out, a new connector belongs to whoever adds it and an edited one
-stays whose it was. A member may only name themselves (403 otherwise). The new owner sees what
-the connector handled so far. `name` is letters, digits, `-`, `_` and `.`, at most 64, unique, and not `kinds` or
+`ConnectorInput` is `{name, kind, username, password, schedule, utc_offset?, area?, tags?,
+options?}`; any other field, `owner` included, is a 400. `name` is letters, digits, `-`, `_`
+and `.`, at most 64, unique in the library, and not `kinds` or
 `items`; `kind` is one of `GET /api/connectors/kinds`; `schedule` is one of the forms in
 [docs/connectors.md](connectors.md); `utc_offset` is `+09:00`, `-03:30` or `Z`, default UTC;
 `area` is one area folder; `options` is an object the kind checks. `POST` needs `name`, `kind`
@@ -259,9 +254,9 @@ left out and cannot change, and a `password` left out,
 drops what the connector saved to sign in and sets it back to `needs_login`, unless its kind
 signs in by itself. `DELETE` drops
 the connector with its credentials and saved sign-in; its handled remote documents stay
-recorded for its owner, who can add it again under the same name without fetching them again;
-when another user takes the name, those records are forgotten first. A name that holds mail
-records from before mailboxes were connectors is for an admin to take (409 for a member). All
+recorded in the library, so adding it again under the same name does not fetch them again. A
+name that holds mail records from before mailboxes were connectors is for an admin to take in
+their library (409 for a member). All
 three take
 effect at once, without a restart. Anything that does not add up is a 400 whose `error` says
 what, never repeating the password.
@@ -294,13 +289,14 @@ password, cookie or saved sign-in state is ever part of an answer. The connector
 not rebuilt by `violet reindex`.
 
 Scanning ([docs/scanning.md](scanning.md)) reads pages from SANE daemons (`saned`) and puts
-them in the inbox as one PDF, which is then filed like an upload, with the scanning user as its
-uploader. Every scanning endpoint needs the `write` scope. The daemons are a server setting:
+them in the inbox of the scanning user's library as one PDF, which is then filed there like an
+upload, with that user as its uploader. Every scanning endpoint needs the `write` scope. The
+daemons are a server setting, shared by every user:
 `/api/scanners/hosts` is for admins only (403 otherwise), and the server connects to no host
 that is not on that list, so `host` in a request must be one of them (404 otherwise). A host is
 `host[:port]`, the port 6566 when left out, an IPv6 address in brackets; `PUT` replaces the
 whole list (at most 32), drops duplicates and empty entries, and answers 400 for anything that
-is not a host. The list is kept in `.scanners.json` at the library root, outside the journal.
+is not a host. The list is kept in `.scanners.json` at the root, outside the journal.
 
 `/api/scanners` asks every host at once and waits a few seconds at most, so a machine that
 sleeps is listed in `failed` with the reason instead of holding the answer. A `Scanner` is
@@ -321,26 +317,42 @@ than 160 MB is refused (400; lower the resolution). The device being busy, jamme
 or open is a 409, a host that does not answer, a daemon that asks for a password (not
 supported) or one that breaks the protocol a 502. `finish` makes one PDF of the pages, each of
 the size it was scanned at, gray and colour pages as JPEG and lineart as 1-bit, writes it to
-`inbox/Scan <date> <time>.pdf` (UTC) and ends the session; it answers 400 for a session without
+`users/<name>/inbox/Scan <date> <time>.pdf` (UTC) of its creator and ends the session; it answers 400 for a session without
 pages. `DELETE` drops the session and its pages. A session left alone for an hour is dropped;
 nothing of it is kept after a restart.
 
 ## Users
 
-Without `.users.json` at the library root, every request runs as one implicit admin (`/api/me`
-is `{name: null, role: "admin", via: "implicit", users: false, ...}`), as a single-user library
-always has. Once the file exists, a request runs as, in this order: the user of its session
+Every user has a library of their own, `users/<name>/` under the root (the name in lower case):
+its inbox, documents, journal, index and connectors. Every endpoint about documents, search,
+facets, duplicates, activity, undo, uploads, connectors, mail and scans works in the library of
+the user the request runs as and in no other: a document, an entry, a connector item or a mail
+of another library answers 404, for admins too. Admins differ only in managing users, tokens
+and server settings such as the scanner hosts.
+
+A root that still holds one library of its own (`inbox/`, `library/`, `.originals/`,
+`.journal.jsonl`, `.pending.json`, `.index.sqlite`, `.connectors.sqlite` at the root) is moved
+at startup into `users/<name>/`: `<name>` is `VIOLET_MIGRATE_TO`, else the only admin of the
+users file, and violet refuses to start when there is no admin or several. Each item is
+renamed, never copied, and never over something that is there (an empty folder aside), so a
+start cut short goes on at the next one; the index of the moved library is rebuilt from its
+sidecars, and its journal, undo and connectors (whoever added them) carry on in it. A command
+that only reads refuses such a root until a changing one has moved it.
+
+Without `.users.json` at the root, every request runs as one implicit admin (`/api/me` is
+`{name: null, role: "admin", via: "implicit", users: false, ...}`), whose library is
+`users/admin/`. Once the file exists, a request runs as, in this order: the user of its session
 cookie (unless `VIOLET_LOGIN` is `off`), else the owner of an `Authorization: Bearer vt_…`
 token, else what `VIOLET_LOGIN` says about nobody signed in:
 
 | `VIOLET_LOGIN` | nobody signed in |
 |---|---|
 | `off` (default) | 401. `/api/auth/*` (but `GET /api/auth`) and `/api/account/*` answer 404 |
-| `optional` | the implicit admin |
+| `optional` | the implicit admin, in `users/admin/` |
 | `required` | 401 once some account has a password or a passkey, before that the implicit admin |
 
 A token that is unknown or past its `expires` answers 401. `via` says which one it was:
-`implicit`, `session`, `token` or `local` (the CLI). A users or areas file that does not parse
+`implicit`, `session`, `token` or `local` (the CLI). A users file that does not parse
 answers 500 to every API request until it is fixed. `VIOLET_PUBLIC_URL` (e.g.
 `https://violet.example`, an origin without a path, https unless the host is `localhost`) must
 be set unless the mode is `off`: its host is the WebAuthn relying party id and its origin the
@@ -365,7 +377,7 @@ the peer is in `VIOLET_TRUSTED_PROXIES` (addresses or CIDR blocks), else the pee
 /api/auth/passkey/start {name}` answers `{ceremony, options}`, where `options` is the WebAuthn
 `{publicKey: PublicKeyCredentialRequestOptionsJSON}` for that user's passkeys. An unknown name
 and a name without passkeys get the same answer, with decoy credential ids that stay the same
-for that name (derived from `.passkeys.key` in the library). Without a name (`{}`), the options
+for that name (derived from `.passkeys.key` at the root). Without a name (`{}`), the options
 allow any passkey and the user handle of the assertion names the account; `POST
 /api/auth/passkey/autofill` answers the same with `mediation: "conditional"`, for the name
 field's autofill. `POST /api/auth/passkey/finish {ceremony, credential}` takes the
@@ -379,7 +391,7 @@ first admin with a passkey, never a password: `POST /api/auth/setup/start {name,
 registration options, `…/finish {ceremony, credential, token}` stores the passkey, makes the
 account admin (claiming an existing account of that name without a credential) and signs them
 in. `token` is the setup token: `VIOLET_SETUP_TOKEN`, else the one violet writes to
-`.setup-token` in the library while setup is open (`violet setup-token` prints it; never
+`.setup-token` at the root while setup is open (`violet setup-token` prints it; never
 logged), deleted once setup is done. A wrong token is 403 and counts against the client. Only
 the implicit admin may (403 otherwise), and only while no account has a credential (409,
 checked again when the passkey is stored). `POST /api/auth/logout` ends the session and clears the cookie (204).
@@ -417,13 +429,11 @@ is the current one), 404 for an id that is not one's own.
 
 `role` is `member` or `admin`; `scope` is what the request may do, the token's scope capped by
 the role (a session has the role's): `read` (GET only, others 403), `write` (documents, uploads,
-undo of one's own entries, one's own connectors and their mails), `admin` (also `/api/users`,
-`/api/areas`, everyone's connectors and mails, and undoing anyone's entry). Members undo their own entries and the agent's entries made for them; entries
-with `actor: "user"` (the implicit admin, and every entry from before users) belong to nobody in
-particular, so only admins undo them. Every change of the users file or of the private areas
-is a `settings` journal entry (`{file, original, sha256}`, the previous version in
-`.originals/<sha256>.users.json`), undone like any other; a later change of the same file must
-be undone first. Passwords are stored as argon2id PHC strings (m=19 MiB, t=2, p=1; other
+undo, connectors and mails, all of one's own library), `admin` (also `/api/users` and
+`/api/scanners/hosts`). Everyone undoes the entries of their own library. Every change of the
+users file is a `settings` journal entry (`{file, original, sha256}`, the previous version in
+`.originals/<sha256>.users.json`) in the library of the user who made it, shown and undone
+there by admins only; it is refused with 409 when the users file changed since. Passwords are stored as argon2id PHC strings (m=19 MiB, t=2, p=1; other
 parameters still verify), passkeys as webauthn-rs credentials, and neither appears in any
 answer. A change of the users file through the API is refused with 409 when its sender would no
 longer be an admin afterwards (an admin resets their own password under their account, not with
@@ -431,18 +441,17 @@ longer be an admin afterwards (an admin resets their own password under their ac
 `violet user token add <user> <name> [--scope] [--expires]` prints one, `violet user token
 revoke <user> <name>` revokes it, `violet user add <name> [--role] [--password-stdin]`,
 `violet user password <name>` (the password on standard input), `violet user list|remove`
-manage users. The CLI runs as `VIOLET_USER`, else the OS user, with full access.
+manage users. The CLI runs as `VIOLET_USER`, else the OS user, with full access to that user's
+library, which must be a user once there is a users file; without one it works in the library
+of the implicit admin. Removing a user deletes nothing: their folder stays, their connectors
+stop running, and adding a user of that name again gives the library back. A user name is 1 to
+64 letters, digits, `.`, `_` or `-`, not starting with `.`.
 
-`areas` in `/api/me` are the areas of the documents the user sees. A private area
-(`.areas.json`, `PUT /api/areas`, members must be users) is seen only by its members: its
-documents are left out of search, facets and activity for everyone else, and every endpoint
-about one of them answers 404. An entry is in a user's activity when every document it names is
-in an area they see; settings entries only for admins. A PATCH into an area the user cannot see
-is 400, and so is a merge of documents from areas that different people can see. The model
-files an upload into a private area only when its uploader is a member (else `Unsorted`); the
-uploader is the user who sent it, the mail rule's `hints.owner` or the connector's owner for
-what they bring, else nobody (never a private area). `Entry.actor` is `user` (the implicit admin), `user:<name>` or `agent`, with
-`on_behalf_of: <name>` when the agent worked for a user.
+`areas` in `/api/me` are the areas of the documents of the user's library. `/api/areas` answers
+404 and a `.areas.json` at the root is ignored.
+`Entry.actor` is `user` (the implicit admin), `user:<name>` or `agent`, with `on_behalf_of:
+<name>` when the agent worked for a user.
 
-`GET /healthz` answers 200 while the process runs; `GET /readyz` once the index is open.
+`GET /healthz` answers 200 while the process runs; `GET /readyz` once the index of every open
+library answers.
 Every other non-`/api` path serves the UI (SPA fallback to `index.html`).

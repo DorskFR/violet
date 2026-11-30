@@ -334,7 +334,7 @@ async fn scans_from_a_real_saned_into_one_pdf_in_the_inbox() {
 		.await;
 	assert_eq!(finished.status, StatusCode::OK, "{:?}", finished.json());
 	let file = finished.json()["file"].as_str().unwrap().to_string();
-	let pdf = std::fs::read(api.harness.root().join("inbox").join(Path::new(&file))).unwrap();
+	let pdf = std::fs::read(api.harness.app.library.inbox().join(Path::new(&file))).unwrap();
 	let document = Document::load_mem(&pdf).unwrap();
 	assert_eq!(document.get_pages().len(), 3);
 	let millimetres = |points: f32| points / 72.0 * 25.4;

@@ -9,7 +9,7 @@ use time::{Date, Duration, OffsetDateTime};
 use tokio::net::TcpStream;
 use tower::ServiceExt;
 use violet::Models;
-use violet::auth::{Role, Scope, User};
+use violet::auth::{Role, Scope};
 use violet::connectors::Connectors;
 use violet::mail::imap::{Criteria, Session};
 use violet::mail::{self, Mailbox, Report, Security, mime};
@@ -499,7 +499,7 @@ async fn synced_attachments_are_filed_with_where_they_came_from() {
 	assert!(harness.inbox().is_empty());
 	assert_eq!(harness.documents().len(), 1);
 
-	let view = serde_json::to_value(mail::view(&harness.app, &User::implicit()).unwrap()).unwrap();
+	let view = serde_json::to_value(mail::view(&harness.app).unwrap()).unwrap();
 	assert_eq!(view["processed"].as_array().unwrap().len(), 4);
 	assert_eq!(fake.count("EXPUNGE"), 0);
 }
@@ -543,7 +543,7 @@ async fn a_sync_stops_taking_mails_once_its_mailbox_changed() {
 	let report = mail::sync(&harness.app, &home, &|| false).await.unwrap();
 	assert_eq!(report.mails, 0);
 	assert!(report.errors[0].contains("changed meanwhile"), "{report:?}");
-	let view = mail::view(&harness.app, &User::implicit()).unwrap();
+	let view = mail::view(&harness.app).unwrap();
 	assert!(view.processed.is_empty());
 }
 
@@ -598,7 +598,7 @@ async fn call(harness: &Harness, method: &str, uri: &str, body: Value) -> (Statu
 		.header("content-type", "application/json")
 		.body(Body::from(body.to_string()))
 		.unwrap();
-	let response = violet::http::router(harness.app.clone())
+	let response = violet::http::router(harness.server.clone())
 		.oneshot(request)
 		.await
 		.unwrap();
@@ -882,15 +882,26 @@ async fn a_connector_named_like_an_old_account_takes_none_of_its_mail_again() {
 }
 
 #[tokio::test]
-async fn members_see_and_touch_only_their_own_mailboxes_and_mails() {
+async fn each_user_sees_and_touches_only_the_mailboxes_and_mails_of_their_library() {
 	let home = household(None).await;
 	let api: &Api = &home.api;
 	api.add_user("kim", Role::Member);
 	let kim = api.token("kim", "phone", Scope::Write);
 	let (alex, sam, kim) = (As::Token(&home.alex), As::Token(&home.sam), As::Token(&kim));
 	let reader = As::Token(&home.sam_reader);
-	let connectors = connectors(&api.harness);
-	let app = &api.harness.app;
+	let started: Vec<Arc<Connectors>> = ["alex", "sam", "kim"]
+		.iter()
+		.map(|user| {
+			let library = api.library(user);
+			let connectors = Connectors::open(
+				violet::connectors::kinds::builtin(),
+				&library.library.connectors_path(),
+			)
+			.unwrap();
+			assert!(library.set_connectors(connectors.clone()).is_ok());
+			connectors
+		})
+		.collect();
 	let pdf = text_pdf(&["Tokyo Gas invoice 2026-11-01 total 4200 yen"]);
 	let (sams, alexs) = (server().await, server().await);
 	for fake in [&sams, &alexs] {
@@ -925,63 +936,45 @@ async fn members_see_and_touch_only_their_own_mailboxes_and_mails() {
 			.map(|connector| connector["name"].as_str().unwrap().to_string())
 			.collect::<Vec<_>>()
 	};
-	let owned = |name: &str, port: u16, owner: &str| {
-		let mut body = imap(name, port);
-		body["owner"] = json!(owner);
-		body
-	};
 
 	let (status, _) = call("GET", "/api/mail", Value::Null, reader).await;
 	assert_eq!(status, StatusCode::FORBIDDEN);
 
-	let body = owned("sam-mail", sams.port, "alex");
-	let (status, refused) = call("POST", "/api/connectors", body, sam).await;
-	assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
-	let body = owned("sam-mail", sams.port, "sam");
-	let (status, added) = call("POST", "/api/connectors", body, sam).await;
-	assert_eq!(
-		(status, &added["owner"]),
-		(StatusCode::CREATED, &json!("sam"))
-	);
-	let body = owned("alex-mail", alexs.port, "nobody");
-	let (status, refused) = call("POST", "/api/connectors", body, alex).await;
-	assert_eq!(status, StatusCode::BAD_REQUEST);
-	assert_eq!(refused["error"], "there is no user named nobody");
+	let mut for_alex = imap("sam-mail", sams.port);
+	for_alex["owner"] = json!("alex");
+	let (status, refused) = call("POST", "/api/connectors", for_alex, sam).await;
+	assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+	let (status, added) = call("POST", "/api/connectors", imap("sam-mail", sams.port), sam).await;
+	assert_eq!(status, StatusCode::CREATED, "{added}");
 	let body = imap("alex-mail", alexs.port);
 	let (status, added) = call("POST", "/api/connectors", body, alex).await;
-	assert_eq!(
-		(status, &added["owner"]),
-		(StatusCode::CREATED, &json!("alex"))
-	);
-	let body = owned("kim-mail", sams.port, "kim");
-	let (status, added) = call("POST", "/api/connectors", body, alex).await;
-	assert_eq!(
-		(status, &added["owner"]),
-		(StatusCode::CREATED, &json!("kim"))
-	);
+	assert_eq!(status, StatusCode::CREATED, "{added}");
 
-	assert_eq!(names(alex).await, ["sam-mail", "alex-mail", "kim-mail"]);
+	assert_eq!(names(alex).await, ["alex-mail"]);
 	assert_eq!(names(sam).await, ["sam-mail"]);
-	assert_eq!(names(kim).await, ["kim-mail"]);
+	assert!(names(kim).await.is_empty());
 
-	for name in ["sam-mail", "alex-mail"] {
-		violet::connectors::run(app, &connectors, name)
+	for (user, name, connectors) in [
+		("sam", "sam-mail", &started[1]),
+		("alex", "alex-mail", &started[0]),
+	] {
+		violet::connectors::run(&api.library(user), connectors, name)
 			.await
 			.unwrap();
 	}
 	let sha = hash::sha256(&pdf);
-	assert_eq!(app.index().uploader(&sha).unwrap().as_deref(), Some("alex"));
-	let all = mails(alex).await;
-	assert_eq!(all.len(), 3);
-	let sams_mails = mails(sam).await;
-	assert_eq!(sams_mails.len(), 1);
-	assert_eq!(sams_mails[0]["account"], "sam-mail");
-	assert_eq!(sams_mails[0]["status"], "ingested");
-	assert!(mails(kim).await.is_empty());
-	let theirs: Vec<&Value> = all
-		.iter()
-		.filter(|mail| mail["account"] == "alex-mail")
-		.collect();
+	for user in ["alex", "sam"] {
+		let library = api.library(user);
+		assert_eq!(
+			library.index().uploader(&sha).unwrap().as_deref(),
+			Some(user)
+		);
+		assert!(
+			crate::common::names(&library.library.inbox()).contains(&"invoice.pdf".to_string())
+		);
+	}
+	assert!(crate::common::names(&api.library("kim").library.inbox()).is_empty());
+	let theirs = mails(alex).await;
 	assert_eq!(theirs.len(), 2);
 	assert!(
 		theirs
@@ -989,6 +982,11 @@ async fn members_see_and_touch_only_their_own_mailboxes_and_mails() {
 			.all(|mail| mail["detail"] != "already taken from another folder"),
 		"a mail somebody else took is still taken: {theirs:?}"
 	);
+	let sams_mails = mails(sam).await;
+	assert_eq!(sams_mails.len(), 1);
+	assert_eq!(sams_mails[0]["account"], "sam-mail");
+	assert_eq!(sams_mails[0]["status"], "ingested");
+	assert!(mails(kim).await.is_empty());
 
 	let mut edit = imap("alex-mail", alexs.port);
 	edit.as_object_mut().unwrap().remove("name");
@@ -1002,44 +1000,24 @@ async fn members_see_and_touch_only_their_own_mailboxes_and_mails() {
 		assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path}");
 	}
 	let reprocess = |mail: &Value| format!("/api/mail/processed/{}/reprocess", mail["id"]);
+	let newest = theirs
+		.iter()
+		.max_by_key(|mail| mail["id"].as_i64())
+		.unwrap();
 	for who in [sam, kim] {
-		let (status, _) = call("POST", &reprocess(theirs[0]), Value::Null, who).await;
+		let (status, _) = call("POST", &reprocess(newest), Value::Null, who).await;
 		assert_eq!(status, StatusCode::NOT_FOUND);
 	}
 	let (status, _) = call("POST", &reprocess(&sams_mails[0]), Value::Null, reader).await;
 	assert_eq!(status, StatusCode::FORBIDDEN);
-	assert_eq!(mails(alex).await.len(), 3);
+	assert_eq!(mails(alex).await.len(), 2);
 	let (status, _) = call("POST", &reprocess(&sams_mails[0]), Value::Null, sam).await;
 	assert_eq!(status, StatusCode::OK);
 	assert!(mails(sam).await.is_empty());
-
-	let mut sams_edit = imap("sam-mail", sams.port);
-	sams_edit.as_object_mut().unwrap().remove("name");
-	sams_edit["password"] = Value::Null;
-	sams_edit["owner"] = json!("kim");
-	let (status, _) = call("PUT", "/api/connectors/sam-mail", sams_edit.clone(), sam).await;
-	assert_eq!(status, StatusCode::FORBIDDEN);
-	sams_edit["owner"] = json!("sam");
-	let (status, kept) = call("PUT", "/api/connectors/sam-mail", sams_edit.clone(), sam).await;
-	assert_eq!((status, &kept["owner"]), (StatusCode::OK, &json!("sam")));
-	sams_edit["owner"] = json!("nobody");
-	let (status, _) = call("PUT", "/api/connectors/sam-mail", sams_edit.clone(), alex).await;
-	assert_eq!(status, StatusCode::BAD_REQUEST);
-
-	edit["password"] = Value::Null;
-	edit["owner"] = json!("kim");
-	let (status, given) = call("PUT", "/api/connectors/alex-mail", edit.clone(), alex).await;
-	assert_eq!((status, &given["owner"]), (StatusCode::OK, &json!("kim")));
-	assert_eq!(names(kim).await, ["alex-mail", "kim-mail"]);
-	assert_eq!(mails(kim).await.len(), 2);
-	edit.as_object_mut().unwrap().remove("owner");
-	let (status, kept) = call("PUT", "/api/connectors/alex-mail", edit, alex).await;
-	assert_eq!((status, &kept["owner"]), (StatusCode::OK, &json!("kim")));
-
-	let (status, _) = call("DELETE", "/api/connectors/alex-mail", Value::Null, kim).await;
-	assert_eq!(status, StatusCode::OK);
-	assert!(mails(kim).await.is_empty());
 	assert_eq!(mails(alex).await.len(), 2);
+
+	let (status, _) = call("DELETE", "/api/connectors/alex-mail", Value::Null, alex).await;
+	assert_eq!(status, StatusCode::OK);
 	let body = imap("alex-mail", alexs.port);
 	let (status, added) = call("POST", "/api/connectors", body, sam).await;
 	assert_eq!(status, StatusCode::CREATED, "{added}");
@@ -1047,32 +1025,40 @@ async fn members_see_and_touch_only_their_own_mailboxes_and_mails() {
 		added["counts"],
 		json!({"ingested": 0, "skipped": 0, "failed": 0})
 	);
-	assert!(mails(sam).await.is_empty());
-	assert!(mails(alex).await.is_empty());
 
-	app.index()
-		.mail_record(
-			&MailRecord {
-				account: "dosdane".into(),
-				folder: "INBOX".into(),
-				uidvalidity: 1000,
-				uid: 1,
-				message_id: None,
-				sender: Some("clinic@example.com".into()),
-				subject: Some("Your results".into()),
-				received: None,
-				status: MailStatus::Ingested,
-				files: 1,
-				detail: None,
-				error: None,
-			},
-			&[],
-		)
-		.unwrap();
+	let earlier = |user: &str| {
+		api.library(user)
+			.index()
+			.mail_record(
+				&MailRecord {
+					account: "dosdane".into(),
+					folder: "INBOX".into(),
+					uidvalidity: 1000,
+					uid: 1,
+					message_id: None,
+					sender: Some("clinic@example.com".into()),
+					subject: Some("Your results".into()),
+					received: None,
+					status: MailStatus::Ingested,
+					files: 1,
+					detail: None,
+					error: None,
+				},
+				&[],
+			)
+			.unwrap();
+	};
+	earlier("sam");
+	earlier("alex");
 	let (status, refused) = call("POST", "/api/connectors", imap("dosdane", sams.port), sam).await;
 	assert_eq!(status, StatusCode::CONFLICT, "{refused}");
-	let body = owned("dosdane", sams.port, "sam");
-	let (status, added) = call("POST", "/api/connectors", body, alex).await;
+	let (status, added) = call("POST", "/api/connectors", imap("dosdane", alexs.port), alex).await;
 	assert_eq!(status, StatusCode::CREATED, "{added}");
-	assert_eq!(mails(sam).await[0]["subject"], "Your results");
+	assert!(
+		mails(alex)
+			.await
+			.iter()
+			.any(|mail| mail["subject"] == "Your results")
+	);
+	assert!(mails(kim).await.is_empty());
 }

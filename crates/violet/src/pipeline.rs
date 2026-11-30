@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use uuid::Uuid;
 use violet_core::{
-	Action, DatePrecision, PageText, Sidecar, Source, TextSource, Viewer, hash, naming, sidecar,
+	Action, DatePrecision, PageText, Sidecar, Source, TextSource, hash, naming, sidecar,
 };
 use violet_model::{AnalyzeInput, Limits, OCR_TILE_PIXELS, PageInput, Rotation, Segment};
 
@@ -47,9 +47,8 @@ struct Input {
 	/// Documents from this file are already in the library without an ingest entry: an
 	/// earlier run stopped half way.
 	resume: bool,
-	/// Who the file is filed for, and the areas it may go to.
+	/// Who the file is filed for.
 	uploader: Option<String>,
-	viewer: Viewer,
 }
 
 enum Start {
@@ -98,7 +97,7 @@ pub async fn ingest(app: &Arc<App>, relative: &Path) -> Result<Outcome> {
 	tracing::info!(file = input.name, sha256 = input.sha256, "ingesting");
 	let reading = async {
 		let content = read(&input.name, input.bytes.clone()).await?;
-		let understood = understand(app, &input.name, &content, false, None, &input.viewer).await?;
+		let understood = understand(app, &input.name, &content, false, None).await?;
 		Ok::<_, Error>((content, understood))
 	};
 	let Ok(understood) = tokio::time::timeout(app.job_deadline, reading).await else {
@@ -139,7 +138,7 @@ fn start(app: &App, relative: &Path) -> Result<Start> {
 		.map(|name| name.to_string_lossy().into_owned())
 		.unwrap_or_default();
 	let index = app.index();
-	let (uploader, viewer) = app.auth.uploader(index.uploader(&sha256)?.as_deref())?;
+	let uploader = index.uploader(&sha256)?;
 	let known = index.find_by_sha256(&sha256)?;
 	if let Some(of) = known
 		&& ingested(app, &sha256)?
@@ -166,7 +165,6 @@ fn start(app: &App, relative: &Path) -> Result<Start> {
 		sha256,
 		resume: known.is_some(),
 		uploader,
-		viewer,
 	}))
 }
 
@@ -248,13 +246,11 @@ async fn understand(
 	content: &Content,
 	one_document: bool,
 	language: Option<&str>,
-	viewer: &Viewer,
 ) -> Result<(Vec<Page>, Vec<Plan>, usize)> {
 	match content {
 		Content::Pdf { pdf, .. } => {
 			let (pages, thumbnails) = read_pages(app, pdf, language).await?;
-			let (plans, blank) =
-				analyze(app, name, &pages, thumbnails, None, one_document, viewer).await?;
+			let (plans, blank) = analyze(app, name, &pages, thumbnails, None, one_document).await?;
 			Ok((pages, plans, blank))
 		}
 		Content::Text { extracted, .. } => {
@@ -270,7 +266,7 @@ async fn understand(
 				plan.tags.push(NO_TEXT_TAG.into());
 				vec![plan]
 			} else {
-				analyze(app, name, &pages, Vec::new(), Some(extracted), true, viewer)
+				analyze(app, name, &pages, Vec::new(), Some(extracted), true)
 					.await?
 					.0
 			};
@@ -415,13 +411,12 @@ async fn analyze(
 	thumbnails: Vec<(u32, Vec<u8>)>,
 	extracted: Option<&Extracted>,
 	one_document: bool,
-	viewer: &Viewer,
 ) -> Result<(Vec<Plan>, usize)> {
 	if app.analyst().is_none() {
 		return Ok((vec![fallback(name, pages, extracted)], 0));
 	}
 	let photo = !thumbnails.is_empty() && pages.iter().all(|page| page.text.trim().is_empty());
-	let plans = plans(app, name, pages, thumbnails, one_document, photo, viewer).await?;
+	let plans = plans(app, name, pages, thumbnails, one_document, photo).await?;
 	if plans.is_empty() {
 		return Err(Error::Internal(format!(
 			"the analysis of {name} kept no page"
@@ -439,7 +434,6 @@ async fn plans(
 	thumbnails: Vec<(u32, Vec<u8>)>,
 	one_document: bool,
 	photo: bool,
-	viewer: &Viewer,
 ) -> Result<Vec<Plan>> {
 	let analyst = app
 		.analyst()
@@ -449,7 +443,7 @@ async fn plans(
 		let areas = index
 			.areas()?
 			.into_iter()
-			.filter(|area| area != FALLBACK_AREA && viewer.sees(area))
+			.filter(|area| area != FALLBACK_AREA)
 			.collect();
 		(areas, index.issuers()?, index.tags()?)
 	};
@@ -518,9 +512,7 @@ pub async fn reanalyze_as(app: &Arc<App>, by: &User, id: Uuid) -> Result<Changed
 	if app.analyst().is_none() {
 		return Err(Error::Invalid("no model is configured".into()));
 	}
-	let who = by.clone();
-	let (absolute, path, analysed) =
-		blocking(app, move |app| ops::document_file_as(app, &who, id)).await?;
+	let (absolute, path, analysed) = blocking(app, move |app| ops::document_file(app, id)).await?;
 	let pages: Vec<Page> = analysed
 		.pages
 		.iter()
@@ -550,7 +542,7 @@ pub async fn reanalyze_as(app: &Arc<App>, by: &User, id: Uuid) -> Result<Changed
 		Vec::new()
 	};
 	let name = source_name(&analysed, &path);
-	let plans = plans(app, &name, &pages, shown, true, false, &by.viewer).await?;
+	let plans = plans(app, &name, &pages, shown, true, false).await?;
 	let plan = decided(plans, &path)?;
 	let sidecar = with_plan(&analysed, plan);
 	let by = by.clone();
@@ -616,9 +608,7 @@ pub async fn reread(app: &Arc<App>, id: Uuid) -> Result<Changed<DocumentView>> {
 }
 
 pub async fn reread_as(app: &Arc<App>, by: &User, id: Uuid) -> Result<Changed<DocumentView>> {
-	let who = by.clone();
-	let (absolute, path, analysed) =
-		blocking(app, move |app| ops::document_file_as(app, &who, id)).await?;
+	let (absolute, path, analysed) = blocking(app, move |app| ops::document_file(app, id)).await?;
 	let bytes = tokio::fs::read(&absolute).await?;
 	let name = source_name(&analysed, &path);
 	refile(app, by, analysed, path, &name, bytes, false).await
@@ -646,9 +636,7 @@ pub async fn replace_as(
 	if bytes.is_empty() {
 		return Err(Error::Invalid("the new file is empty".into()));
 	}
-	let who = by.clone();
-	let (_, path, analysed) =
-		blocking(app, move |app| ops::document_file_as(app, &who, id)).await?;
+	let (_, path, analysed) = blocking(app, move |app| ops::document_file(app, id)).await?;
 	refile(app, by, analysed, path, name, bytes, true).await
 }
 
@@ -670,7 +658,7 @@ async fn refile(
 	let language = (!replacing)
 		.then_some(analysed.language.as_deref())
 		.flatten();
-	let (pages, plans, _) = understand(app, name, &content, true, language, &by.viewer).await?;
+	let (pages, plans, _) = understand(app, name, &content, true, language).await?;
 	let plan = decided(plans, &path)?;
 	let mut sidecar = with_plan(&analysed, plan);
 	sidecar.pages = pages
@@ -852,9 +840,6 @@ fn apply(
 					sidecar.tags.push(tag.clone());
 				}
 			}
-		}
-		if !input.viewer.sees(&sidecar.area) {
-			sidecar.area = FALLBACK_AREA.into();
 		}
 		let text: String = sidecar
 			.pages

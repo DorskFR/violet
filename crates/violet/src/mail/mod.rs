@@ -19,7 +19,6 @@ pub use config::{MailAction, Options, Rule, Scope, Security};
 use imap::{Criteria, Session};
 
 use crate::app::blocking;
-use crate::auth::User;
 use crate::{App, Error, Result};
 
 pub const RETIRED_CONFIG_ENV: &str = "VIOLET_MAIL_CONFIG";
@@ -49,7 +48,7 @@ pub struct Mailbox {
 	pub security: Security,
 	pub username: String,
 	pub password: String,
-	/// The user its documents are filed for, who may file them in their private areas.
+	/// The user its documents are filed for.
 	pub owner: Option<String>,
 	pub area: Option<String>,
 	pub tags: Vec<String>,
@@ -283,34 +282,16 @@ fn deliver(
 	Ok(id)
 }
 
-/// The newest handled mails: all of them for an admin, for anyone else those of their own
-/// mailboxes.
-pub fn view(app: &App, user: &User) -> Result<MailView> {
-	if user.is_admin() {
-		let processed = app.index().mail_processed(None, PROCESSED_SHOWN)?;
-		return Ok(MailView { processed });
-	}
-	let mut processed = Vec::new();
-	let mailboxes = kind::mailboxes_of(app, user);
-	let index = app.index();
-	for mailbox in &mailboxes {
-		processed.extend(index.mail_processed(Some(mailbox), PROCESSED_SHOWN)?);
-	}
-	processed.sort_by_key(|mail| std::cmp::Reverse((mail.processed_at, mail.id)));
-	processed.truncate(PROCESSED_SHOWN);
+/// The newest handled mails of the library.
+pub fn view(app: &App) -> Result<MailView> {
+	let processed = app.index().mail_processed(None, PROCESSED_SHOWN)?;
 	Ok(MailView { processed })
 }
 
 /// Forgets a handled mail and runs its mailbox, which takes the mail again if the folder
-/// still matches it. A mail of a mailbox `user` does not see is not there.
-pub fn reprocess(app: &App, id: i64, user: &User) -> Result<ProcessedMail> {
+/// still matches it.
+pub fn reprocess(app: &App, id: i64) -> Result<ProcessedMail> {
 	let gone = || Error::NotFound(format!("processed mail {id}"));
-	if !user.is_admin() {
-		let mail = app.index().mail_item(id)?.ok_or_else(gone)?;
-		if !kind::mailboxes_of(app, user).contains(&mail.account) {
-			return Err(gone());
-		}
-	}
 	let mail = app.index().mail_forget(id)?.ok_or_else(gone)?;
 	if let Some(connectors) = app.connectors() {
 		connectors.wake(&mail.account);

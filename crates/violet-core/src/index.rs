@@ -43,64 +43,6 @@ pub struct Query {
 	/// 0 means 50.
 	pub limit: u32,
 	pub offset: u32,
-	/// Whose search it is: the documents of areas hidden from them are left out.
-	pub viewer: Viewer,
-}
-
-/// The areas a request cannot see. Every query that answers with documents, counts or text
-/// filters through `visible`; the default sees everything.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Viewer {
-	hidden: Vec<String>,
-}
-
-impl Viewer {
-	pub fn everything() -> Self {
-		Self::default()
-	}
-	pub fn hiding(areas: impl IntoIterator<Item = String>) -> Self {
-		let mut hidden: Vec<String> = areas.into_iter().collect();
-		hidden.sort();
-		hidden.dedup();
-		Self { hidden }
-	}
-	pub fn hidden(&self) -> &[String] {
-		&self.hidden
-	}
-	pub fn sees(&self, area: &str) -> bool {
-		let area = area.trim().to_lowercase();
-		!self
-			.hidden
-			.iter()
-			.any(|hidden| hidden.trim().to_lowercase() == area)
-	}
-	/// Whether a path relative to `library/` lies outside the folders of the hidden areas.
-	pub fn sees_path(&self, path: &Path) -> bool {
-		let Some(top) = path.components().next() else {
-			return true;
-		};
-		let top = top.as_os_str().to_string_lossy().to_lowercase();
-		!self
-			.hidden
-			.iter()
-			.any(|hidden| crate::naming::sanitize(hidden).to_lowercase() == top)
-	}
-}
-
-/// The SQL condition that keeps the rows of `documents` (as `alias`) a viewer may see.
-fn visible(viewer: &Viewer, alias: &str, values: &mut Vec<Value>) -> String {
-	if viewer.hidden.is_empty() {
-		return "1".into();
-	}
-	let mut slots = Vec::with_capacity(viewer.hidden.len());
-	for area in &viewer.hidden {
-		values.push(area.trim().to_string().into());
-		slots.push(format!("?{}", values.len()));
-	}
-	format!(
-		"trim({alias}.area) COLLATE NOCASE NOT IN ({})",
-		slots.join(", ")
-	)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -424,29 +366,6 @@ impl Index {
 			None => Ok(None),
 		}
 	}
-	/// The document's current path and sidecar, when the viewer may see it.
-	pub fn get_visible(
-		&self,
-		id: Uuid,
-		viewer: &Viewer,
-	) -> crate::Result<Option<(PathBuf, crate::Sidecar)>> {
-		let mut values: Vec<Value> = vec![id.to_string().into()];
-		let filter = visible(viewer, "d", &mut values);
-		let row: Option<(String, String)> = self
-			.conn
-			.query_row(
-				&format!("SELECT path, sidecar FROM documents d WHERE id = ?1 AND {filter}"),
-				params_from_iter(values.iter()),
-				|row| Ok((row.get(0)?, row.get(1)?)),
-			)
-			.optional()?;
-		match row {
-			Some((path, sidecar)) => {
-				Ok(Some((PathBuf::from(path), serde_json::from_str(&sidecar)?)))
-			}
-			None => Ok(None),
-		}
-	}
 	/// A document with exactly this file sha256 or source sha256.
 	pub fn find_by_sha256(&self, sha256: &str) -> crate::Result<Option<Uuid>> {
 		let id: Option<String> = self
@@ -570,37 +489,32 @@ impl Index {
 		self.conn.query_row(PING, [], |_| Ok(()))?;
 		Ok(())
 	}
-	pub fn facets(&self, viewer: &Viewer) -> crate::Result<Facets> {
-		let mut values = Vec::new();
-		let seen = visible(viewer, "d", &mut values);
-		let facet = |sql: &str| self.facet(&sql.replace("{seen}", &seen), &values);
+	pub fn facets(&self) -> crate::Result<Facets> {
+		let facet = |sql: &str| self.facet(sql, &[]);
 		Ok(Facets {
-			areas: facet(
-				"SELECT area, COUNT(*) FROM documents d WHERE {seen} GROUP BY 1 ORDER BY 2 DESC, 1",
-			)?,
+			areas: facet("SELECT area, COUNT(*) FROM documents GROUP BY 1 ORDER BY 2 DESC, 1")?,
 			doc_types: facet(
-				"SELECT doc_type, COUNT(*) FROM documents d WHERE {seen}
-				 GROUP BY 1 ORDER BY 2 DESC, 1",
+				"SELECT doc_type, COUNT(*) FROM documents GROUP BY 1 ORDER BY 2 DESC, 1",
 			)?,
 			issuers: facet(
-				"SELECT issuer, COUNT(*) FROM documents d
-				 WHERE issuer IS NOT NULL AND issuer <> '' AND {seen}
+				"SELECT issuer, COUNT(*) FROM documents
+				 WHERE issuer IS NOT NULL AND issuer <> ''
 				 GROUP BY 1 ORDER BY 2 DESC, 1",
 			)?,
 			tags: facet(
 				"SELECT t.tag, COUNT(DISTINCT t.doc_id) FROM tags t
-				 JOIN documents d ON d.id = t.doc_id WHERE {seen}
+				 JOIN documents d ON d.id = t.doc_id
 				 GROUP BY 1 ORDER BY 2 DESC, 1",
 			)?,
 			years: facet(
-				"SELECT substr(date, 1, 4), COUNT(*) FROM documents d
-				 WHERE date IS NOT NULL AND {seen}
+				"SELECT substr(date, 1, 4), COUNT(*) FROM documents
+				 WHERE date IS NOT NULL
 				 GROUP BY 1 ORDER BY 1 DESC",
 			)?,
 			currencies: facet(
 				"SELECT f.currency, COUNT(DISTINCT f.doc_id) FROM facts f
 				 JOIN documents d ON d.id = f.doc_id
-				 WHERE f.currency IS NOT NULL AND f.currency <> '' AND {seen}
+				 WHERE f.currency IS NOT NULL AND f.currency <> ''
 				 GROUP BY 1 ORDER BY 2 DESC, 1",
 			)?,
 		})
@@ -608,7 +522,7 @@ impl Index {
 	/// Known values, most used first, to keep the analysis consistent with the existing library.
 	pub fn areas(&self) -> crate::Result<Vec<String>> {
 		Ok(self
-			.facets(&Viewer::everything())?
+			.facets()?
 			.areas
 			.into_iter()
 			.map(|facet| facet.value)
@@ -616,7 +530,7 @@ impl Index {
 	}
 	pub fn issuers(&self) -> crate::Result<Vec<String>> {
 		Ok(self
-			.facets(&Viewer::everything())?
+			.facets()?
 			.issuers
 			.into_iter()
 			.map(|facet| facet.value)
@@ -624,29 +538,23 @@ impl Index {
 	}
 	pub fn tags(&self) -> crate::Result<Vec<String>> {
 		Ok(self
-			.facets(&Viewer::everything())?
+			.facets()?
 			.tags
 			.into_iter()
 			.map(|facet| facet.value)
 			.collect())
 	}
 	/// Shared connection for the job queue, which lives in the same file.
-	/// The pairs of near-duplicates whose documents the viewer both sees, newest first.
-	pub fn duplicates(&self, viewer: &Viewer) -> crate::Result<Vec<[DuplicateCopy; 2]>> {
-		let mut values = Vec::new();
-		let first = visible(viewer, "d", &mut values);
-		let second = visible(viewer, "e", &mut values);
+	/// The pairs of near-duplicates, newest first.
+	pub fn duplicates(&self) -> crate::Result<Vec<[DuplicateCopy; 2]>> {
 		let pairs: Vec<(String, String)> = {
-			let mut statement = self.conn.prepare(&format!(
+			let mut statement = self.conn.prepare(
 				"SELECT n.a, n.b FROM near_duplicates n
 				 JOIN documents d ON d.id = n.a JOIN documents e ON e.id = n.b
-				 WHERE {first} AND {second}
-				 ORDER BY max(coalesce(d.date, ''), coalesce(e.date, '')) DESC, n.a, n.b"
-			))?;
+				 ORDER BY max(coalesce(d.date, ''), coalesce(e.date, '')) DESC, n.a, n.b",
+			)?;
 			statement
-				.query_map(params_from_iter(values.iter()), |row| {
-					Ok((row.get(0)?, row.get(1)?))
-				})?
+				.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
 				.collect::<Result<_, _>>()?
 		};
 		const PAIRED: &str = "(SELECT a FROM near_duplicates UNION SELECT b FROM near_duplicates)";
@@ -678,17 +586,13 @@ impl Index {
 		}
 		Ok(out)
 	}
-	/// The near-duplicates of a document that the viewer sees.
-	pub fn duplicates_of(&self, id: Uuid, viewer: &Viewer) -> crate::Result<Vec<Uuid>> {
-		let mut values: Vec<Value> = vec![id.to_string().into()];
-		let filter = visible(viewer, "d", &mut values);
+	/// The near-duplicates of a document.
+	pub fn duplicates_of(&self, id: Uuid) -> crate::Result<Vec<Uuid>> {
 		let ids = self.strings(
-			&format!(
-				"SELECT d.id FROM near_duplicates n
-				 JOIN documents d ON d.id = CASE WHEN n.a = ?1 THEN n.b ELSE n.a END
-				 WHERE (n.a = ?1 OR n.b = ?1) AND {filter} ORDER BY d.id"
-			),
-			params_from_iter(values.iter()),
+			"SELECT d.id FROM near_duplicates n
+			 JOIN documents d ON d.id = CASE WHEN n.a = ?1 THEN n.b ELSE n.a END
+			 WHERE (n.a = ?1 OR n.b = ?1) ORDER BY d.id",
+			[id.to_string()],
 		)?;
 		ids.iter().map(|id| parse_id(id)).collect()
 	}
@@ -1522,7 +1426,7 @@ fn headline_amount(facts: &[crate::Fact]) -> (Option<i64>, Option<&str>) {
 
 fn filter_sql(query: &Query, groups: &[Vec<Term>], any: bool) -> (String, Vec<Value>) {
 	let mut values: Vec<Value> = Vec::new();
-	let mut clauses = vec![visible(&query.viewer, "d", &mut values)];
+	let mut clauses = vec!["1".to_string()];
 	let mut bind = |value: Value| {
 		values.push(value);
 		format!("?{}", values.len())
@@ -2676,7 +2580,7 @@ mod tests {
 	fn facets_count_values() {
 		let (_dir, mut index) = index();
 		corpus(&mut index);
-		let facets = index.facets(&Viewer::everything()).unwrap();
+		let facets = index.facets().unwrap();
 		let pairs = |facets: &[Facet]| {
 			facets
 				.iter()
@@ -2737,10 +2641,7 @@ mod tests {
 		let mut s = doc("Doc", "A", None, &["x"]);
 		s.tags = vec!["dup".into(), "dup".into()];
 		add(&mut index, &s);
-		assert_eq!(
-			index.facets(&Viewer::everything()).unwrap().tags[0].count,
-			1
-		);
+		assert_eq!(index.facets().unwrap().tags[0].count, 1);
 		assert_eq!(
 			index.search(&Query::default()).unwrap().hits[0].tags,
 			["dup", "dup"]
@@ -3432,59 +3333,6 @@ mod tests {
 	}
 
 	#[test]
-	fn a_viewer_sees_nothing_of_a_hidden_area() {
-		let (_dir, mut index) = index();
-		let mut private = doc("Blood test", "Health", Some("2024-03-01"), &["cholesterol"]);
-		private.tags = vec!["lab".into()];
-		private.facts = vec![amount("total", 4200, "EUR")];
-		let public = doc(
-			"Lease",
-			"Housing",
-			Some("2023-01-01"),
-			&["cholesterol rent"],
-		);
-		let private_path = add(&mut index, &private);
-		add(&mut index, &public);
-
-		let outsider = Viewer::hiding(["health ".to_string()]);
-		assert!(!outsider.sees("Health"));
-		assert!(outsider.sees("Housing"));
-		assert!(!outsider.sees_path(&private_path));
-		assert!(outsider.sees_path(Path::new("Housing/2023/x.pdf")));
-
-		let search = |viewer: &Viewer, text: Option<&str>| {
-			let query = Query {
-				text: text.map(str::to_string),
-				viewer: viewer.clone(),
-				..Query::default()
-			};
-			titles(&index, &query)
-		};
-		for text in [None, Some("cholesterol")] {
-			assert_eq!(search(&outsider, text), ["Lease"]);
-			assert_eq!(search(&Viewer::everything(), text).len(), 2);
-		}
-
-		let facets = index.facets(&outsider).unwrap();
-		let values = |facets: &[Facet]| facets.iter().map(|f| f.value.clone()).collect::<Vec<_>>();
-		assert_eq!(values(&facets.areas), ["Housing"]);
-		assert!(facets.tags.is_empty());
-		assert!(facets.currencies.is_empty());
-		assert_eq!(values(&facets.years), ["2023"]);
-		let all = index.facets(&Viewer::everything()).unwrap();
-		assert_eq!(values(&all.tags), ["lab"]);
-
-		assert!(index.get_visible(private.id, &outsider).unwrap().is_none());
-		assert!(
-			index
-				.get_visible(private.id, &Viewer::everything())
-				.unwrap()
-				.is_some()
-		);
-		assert!(index.get_visible(public.id, &outsider).unwrap().is_some());
-	}
-
-	#[test]
 	fn connector_tables_dedupe_and_survive_a_rebuild() {
 		let dir = tempfile::tempdir().unwrap();
 		let library = Library::open(dir.path()).unwrap();
@@ -3572,9 +3420,9 @@ mod tests {
 	const RENT: &str = "Facture N° 07 2026 loyer de juillet 2026, total 1.400,00 EUR à régler \
 		avant le 05/07/2026 par virement sur le compte habituel de la SCI.";
 
-	fn pair_ids(index: &Index, viewer: &Viewer) -> Vec<[Uuid; 2]> {
+	fn pair_ids(index: &Index) -> Vec<[Uuid; 2]> {
 		index
-			.duplicates(viewer)
+			.duplicates()
 			.unwrap()
 			.into_iter()
 			.map(|[a, b]| [a.hit.id, b.hit.id])
@@ -3602,59 +3450,29 @@ mod tests {
 		for sidecar in [&a, &b, &august] {
 			add(&mut index, sidecar);
 		}
-		let everyone = Viewer::everything();
-		assert_eq!(pair_ids(&index, &everyone), [ordered(&a, &b)]);
-		let [first, second] = &index.duplicates(&everyone).unwrap()[0];
+		assert_eq!(pair_ids(&index), [ordered(&a, &b)]);
+		let [first, second] = &index.duplicates().unwrap()[0];
 		assert_eq!(first.hit.pages, 1);
 		assert!([&a.title, &b.title].contains(&&second.hit.title));
-		assert_eq!(index.duplicates_of(a.id, &everyone).unwrap(), [b.id]);
-		assert_eq!(index.duplicates_of(b.id, &everyone).unwrap(), [a.id]);
-		assert!(
-			index
-				.duplicates_of(august.id, &everyone)
-				.unwrap()
-				.is_empty()
-		);
+		assert_eq!(index.duplicates_of(a.id).unwrap(), [b.id]);
+		assert_eq!(index.duplicates_of(b.id).unwrap(), [a.id]);
+		assert!(index.duplicates_of(august.id).unwrap().is_empty());
 
 		let mut dismissed = a.clone();
 		dismissed.not_duplicates = vec![b.id];
 		add(&mut index, &dismissed);
-		assert!(pair_ids(&index, &everyone).is_empty());
+		assert!(pair_ids(&index).is_empty());
 		add(&mut index, &a);
-		assert_eq!(pair_ids(&index, &everyone), [ordered(&a, &b)]);
+		assert_eq!(pair_ids(&index), [ordered(&a, &b)]);
 
 		let mut moved = b.clone();
 		moved.issuer = Some("Someone else".into());
 		add(&mut index, &moved);
-		assert!(pair_ids(&index, &everyone).is_empty());
+		assert!(pair_ids(&index).is_empty());
 		add(&mut index, &b);
 		index.remove(a.id).unwrap();
-		assert!(pair_ids(&index, &everyone).is_empty());
-		assert!(index.duplicates_of(b.id, &everyone).unwrap().is_empty());
-	}
-
-	#[test]
-	fn a_pair_is_listed_only_to_who_sees_both() {
-		let (_dir, mut index) = index();
-		let public = copy("Facture", "Housing", RENT);
-		let private = copy("Facture (2)", "Health", RENT);
-		add(&mut index, &public);
-		add(&mut index, &private);
-		assert_eq!(pair_ids(&index, &Viewer::everything()).len(), 1);
-		let outsider = Viewer::hiding(["Health".to_string()]);
-		assert!(pair_ids(&index, &outsider).is_empty());
-		assert!(
-			index
-				.duplicates_of(public.id, &outsider)
-				.unwrap()
-				.is_empty()
-		);
-		assert_eq!(
-			index
-				.duplicates_of(public.id, &Viewer::everything())
-				.unwrap(),
-			[private.id]
-		);
+		assert!(pair_ids(&index).is_empty());
+		assert!(index.duplicates_of(b.id).unwrap().is_empty());
 	}
 
 	#[test]
@@ -3679,7 +3497,7 @@ mod tests {
 			)
 			.unwrap();
 		assert_eq!(index.rebuild(&library).unwrap(), 3);
-		let mut pairs = pair_ids(&index, &Viewer::everything());
+		let mut pairs = pair_ids(&index);
 		pairs.sort();
 		let mut wanted = vec![ordered(&a, &b), ordered(&a, &c)];
 		wanted.sort();
@@ -3739,9 +3557,8 @@ mod tests {
 		for sidecar in [&a, &b, &other] {
 			add(&mut index, sidecar);
 		}
-		let everyone = Viewer::everything();
-		assert_eq!(pair_ids(&index, &everyone), [ordered(&a, &b)]);
-		let pair = &index.duplicates(&everyone).unwrap()[0];
+		assert_eq!(pair_ids(&index), [ordered(&a, &b)]);
+		let pair = &index.duplicates().unwrap()[0];
 		let first = pair.iter().find(|copy| copy.hit.id == a.id).unwrap();
 		assert_eq!(first.created_at, a.created_at);
 		assert_eq!(first.sha256, a.sha256);
@@ -3776,7 +3593,7 @@ mod tests {
 		let mut dismissed = b.clone();
 		dismissed.not_duplicates = vec![a.id];
 		add(&mut index, &dismissed);
-		assert!(pair_ids(&index, &everyone).is_empty());
+		assert!(pair_ids(&index).is_empty());
 	}
 
 	#[test]
@@ -3798,7 +3615,7 @@ mod tests {
 				.unwrap();
 		}
 		let index = Index::open(&path).unwrap();
-		assert_eq!(pair_ids(&index, &Viewer::everything()), [ordered(&a, &b)]);
+		assert_eq!(pair_ids(&index), [ordered(&a, &b)]);
 	}
 
 	#[test]
@@ -3828,7 +3645,7 @@ mod tests {
 				.unwrap();
 		}
 		let index = Index::open(&path).unwrap();
-		let mut pairs = pair_ids(&index, &Viewer::everything());
+		let mut pairs = pair_ids(&index);
 		pairs.sort();
 		let mut wanted = vec![ordered(&a, &b), ordered(&b, &c)];
 		wanted.sort();

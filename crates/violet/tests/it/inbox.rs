@@ -137,3 +137,82 @@ async fn a_page_with_a_little_text_is_never_dropped_as_blank() {
 		harness.last_entry().summary
 	);
 }
+
+#[tokio::test]
+async fn each_library_has_its_inbox_watched_while_its_user_is_there() {
+	use violet::auth::{Role, User};
+	use violet::users::{self, NO_CHECK};
+	let fake = splitting_fake().await;
+	let harness = Harness::new(fake.models());
+	let server = &harness.server;
+	let add = |name: &str| {
+		users::add(
+			&harness.app,
+			&User::implicit(),
+			NO_CHECK,
+			name,
+			Role::Member,
+			None,
+		)
+		.unwrap();
+	};
+	add("alex");
+	add("sam");
+	server
+		.serve(watcher::Settings {
+			settle: Duration::from_millis(50),
+			rescan: Duration::from_millis(100),
+		})
+		.unwrap();
+	let filed = |user: &str| {
+		server
+			.tenant(user)
+			.unwrap()
+			.library
+			.sidecars()
+			.unwrap()
+			.len()
+	};
+	let drop_into = |user: &str, name: &str| {
+		let inbox = server.tenant(user).unwrap().library.inbox();
+		std::fs::write(inbox.join(name), text_pdf(&[name])).unwrap();
+	};
+	let until = async |what: &str, done: &dyn Fn() -> bool| {
+		for _ in 0..200 {
+			if done() {
+				return;
+			}
+			tokio::time::sleep(Duration::from_millis(50)).await;
+		}
+		panic!("{what}");
+	};
+	drop_into("alex", "alex.pdf");
+	drop_into("sam", "sam.pdf");
+	until("both filed", &|| filed("alex") == 1 && filed("sam") == 1).await;
+	let titles = |user: &str| {
+		server
+			.tenant(user)
+			.unwrap()
+			.library
+			.sidecars()
+			.unwrap()
+			.into_iter()
+			.map(|(_, sidecar)| sidecar.sources[0].original_name.clone())
+			.collect::<Vec<_>>()
+	};
+	assert_eq!(titles("alex"), ["alex.pdf"]);
+	assert_eq!(titles("sam"), ["sam.pdf"]);
+
+	add("kim");
+	server.sync().unwrap();
+	drop_into("kim", "kim.pdf");
+	until("kim's filed", &|| filed("kim") == 1).await;
+
+	users::remove(&harness.app, &User::implicit(), NO_CHECK, "sam").unwrap();
+	server.sync().unwrap();
+	drop_into("sam", "later.pdf");
+	tokio::time::sleep(Duration::from_millis(600)).await;
+	assert_eq!(filed("sam"), 1);
+	assert!(harness.root().join("users/sam/inbox/later.pdf").is_file());
+	server.stop();
+}

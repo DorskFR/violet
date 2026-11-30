@@ -60,7 +60,8 @@ describe('MockConnectors', () => {
 		expect(() => mock.create({ ...input, schedule: 'sometimes' })).toThrow('unknown schedule');
 		expect(() => mock.create({ ...input, password: null })).toThrow('enter the password');
 		const added = mock.create(input);
-		expect(added).toMatchObject({ name: 'payslips', owner: null, auth: 'needs_login' });
+		expect(added).toMatchObject({ name: 'payslips', auth: 'needs_login' });
+		expect(added).not.toHaveProperty('owner');
 		expect(JSON.stringify(mock.status())).not.toContain('mock-password');
 		expect(() => mock.create(input)).toThrow('exists already');
 
@@ -76,28 +77,27 @@ describe('MockConnectors', () => {
 		expect(mock.status().items.some((i) => i.connector === 'payslips')).toBe(true);
 	});
 
-	it('shows a member the connectors they added and an admin all of them', () => {
+	it('shows everyone, admins too, the connectors of their own library only', () => {
 		const mock = new MockConnectors(() => Date.UTC(2026, 10, 19));
 		const [alex, sam, kim] = [me('alex', 'admin'), me('sam', 'member'), me('kim', 'member')];
-		expect(mock.create(input, kim).owner).toBe('kim');
-		expect(mock.status(alex).connectors.map((c) => c.name)).toEqual([
-			'bank',
-			'mf',
-			'home',
-			'payslips',
-		]);
+		mock.create(input, kim);
+		expect(mock.status(alex).connectors.map((c) => c.name)).toEqual(['bank', 'home']);
 		expect(mock.status(sam).connectors.map((c) => c.name)).toEqual(['mf']);
 		expect(mock.status(kim).connectors.map((c) => c.name)).toEqual(['payslips']);
 		expect(mock.status(kim).items).toEqual([]);
 		expect(() => mock.replace('mf', input, kim)).toThrow('not found');
 		expect(() => mock.remove('bank', sam)).toThrow('not found');
 		expect(() => mock.login('mf', kim)).toThrow('not found');
-		expect(mock.replace('payslips', { ...input, password: null }, alex).owner).toBe('kim');
+		expect(() => mock.replace('payslips', { ...input, password: null }, alex)).toThrow('not found');
+		expect(() => mock.refetch(3, sam)).toThrow('not found');
+		expect(() => mock.create({ ...input, name: 'x', owner: 'sam' } as typeof input, alex)).toThrow(
+			'owner',
+		);
 	});
 
-	it('adds a mailbox that signs in by itself, for the owner an admin names', () => {
+	it('adds a mailbox that signs in by itself', () => {
 		const mock = new MockConnectors(() => Date.UTC(2026, 10, 19));
-		const [alex, sam] = [me('alex', 'admin'), me('sam', 'member')];
+		const sam = me('sam', 'member');
 		const mailbox = {
 			...input,
 			name: 'work',
@@ -109,14 +109,12 @@ describe('MockConnectors', () => {
 		expect(imap).toMatchObject({ signs_in: false, schedule: 'every 10m' });
 		expect(imap?.options.map((o) => o.type)).toEqual(['text', 'number', 'choice', 'group']);
 		expect(() => mock.create({ ...mailbox, options: {} }, sam)).toThrow('enter the host');
-		expect(() => mock.create({ ...mailbox, owner: 'alex' }, sam)).toThrow('only an admin');
-		const added = mock.create({ ...mailbox, owner: 'sam' }, alex);
-		expect(added).toMatchObject({ owner: 'sam', auth: 'ready' });
+		const added = mock.create(mailbox, sam);
+		expect(added).toMatchObject({ auth: 'ready' });
 		expect(added.next_run).not.toBeNull();
 		expect(() => mock.login('work', sam)).toThrow('signs in by itself');
 		expect(mock.replace('work', { ...mailbox, password: 'another' }, sam).auth).toBe('ready');
-		expect(() => mock.replace('work', { ...mailbox, owner: 'alex' }, sam)).toThrow('only an admin');
-		expect(mock.replace('work', { ...mailbox, owner: 'alex' }, alex).owner).toBe('alex');
+		expect(mock.status(sam).connectors.map((c) => c.name)).toEqual(['mf', 'work']);
 	});
 
 	it('shows the mails of the mailboxes a user sees and forgets one', () => {

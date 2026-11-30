@@ -235,12 +235,11 @@ export type ConnectorKind = {
 
 /**
  * `name` and `kind` are set once, when the connector is added. An edit that sends no password
- * keeps the one it has. `owner` is for an admin to choose; left out, it is whoever adds it.
+ * keeps the one it has.
  */
 export type ConnectorInput = {
 	name?: string;
 	kind?: string;
-	owner?: string;
 	username: string;
 	password: string | null;
 	schedule: string;
@@ -250,11 +249,9 @@ export type ConnectorInput = {
 	options: Record<string, unknown>;
 };
 
-/** `owner`: whose it is and whose documents it fetches; null in a library without users. */
 export type Connector = {
 	name: string;
 	kind: string;
-	owner: string | null;
 	username: string;
 	password_set: boolean;
 	schedule: string;
@@ -362,10 +359,6 @@ export type Session = {
 	credential: 'password' | 'passkey';
 	current: boolean;
 };
-
-export type PrivateArea = { area: string; members: string[] };
-
-export type Areas = { private: PrivateArea[] };
 
 export type Scanner = { host: string; device: string; vendor: string; model: string; type: string };
 
@@ -667,8 +660,6 @@ export const api = {
 		request<{ token: string; entry: string }>('POST', `${user(name)}/tokens`, token),
 	revokeToken: (name: string, token: string) =>
 		request<{ entry: string }>('DELETE', `${user(name)}/tokens/${encodeURIComponent(token)}`),
-	areas: () => request<Areas>('GET', '/api/areas'),
-	saveAreas: (areas: Areas) => request<{ entry: string }>('PUT', '/api/areas', areas),
 	scanners: () => request<Discovery>('GET', '/api/scanners'),
 	scannerOptions: (host: string, device: string) =>
 		request<ScanCapabilities>(

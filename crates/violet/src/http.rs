@@ -27,10 +27,10 @@ use violet_core::{Query as IndexQuery, hash, naming};
 use violet_model::normalize_date;
 
 use crate::app::blocking;
-use crate::auth::{Areas, Role, Scope, User};
+use crate::auth::{Role, Scope, User};
 use crate::login::{self, check_password};
 use crate::ops::{self, Patch};
-use crate::{App, Error, Result, pipeline, scan, users};
+use crate::{App, Error, Result, Server, pipeline, scan, users};
 
 const UPLOAD_LIMIT: usize = 200 * 1024 * 1024;
 const DEFAULT_PAGE_SIDE: u32 = 1200;
@@ -52,7 +52,9 @@ const INLINE_TYPES: [&str; 6] = [
 #[allow_missing = true]
 struct Ui;
 
-pub(crate) type AppState = State<Arc<App>>;
+pub(crate) type ServerState = State<Arc<Server>>;
+/// The library of the user a request runs as, the only one it reaches.
+pub(crate) type Tenant = Extension<Arc<App>>;
 
 impl IntoResponse for Error {
 	fn into_response(self) -> Response {
@@ -85,7 +87,7 @@ impl IntoResponse for Error {
 	}
 }
 
-pub fn router(app: Arc<App>) -> Router {
+pub fn router(server: Arc<Server>) -> Router {
 	let api = Router::new()
 		.route("/status", get(status))
 		.route("/search", get(search))
@@ -140,10 +142,9 @@ pub fn router(app: Arc<App>) -> Router {
 		.route("/users/{name}/password", put(reset_password))
 		.route("/users/{name}/tokens", post(add_token))
 		.route("/users/{name}/tokens/{token}", remove(revoke_token))
-		.route("/areas", get(areas).put(set_areas))
 		.fallback(|| async { Error::NotFound("no such endpoint".into()) })
-		.layer(middleware::from_fn_with_state(app.clone(), identify))
-		.merge(crate::account::router(app.clone()))
+		.layer(middleware::from_fn_with_state(server.clone(), identify))
+		.merge(crate::account::router(server.clone()))
 		.layer(middleware::from_fn(same_origin));
 	Router::new()
 		.nest("/api", api)
@@ -151,7 +152,7 @@ pub fn router(app: Arc<App>) -> Router {
 		.route("/readyz", get(ready))
 		.fallback(ui)
 		.layer(tower_http::trace::TraceLayer::new_for_http())
-		.with_state(app)
+		.with_state(server)
 }
 
 fn id(raw: &str) -> Result<Uuid> {
@@ -273,8 +274,8 @@ pub(crate) fn from_a_page(headers: &HeaderMap) -> Result<()> {
 }
 
 /// Finds the user of an API request and refuses what its scope does not allow.
-async fn identify(State(app): AppState, mut request: Request, next: Next) -> Response {
-	let user = match app.auth.resolve(request.headers()) {
+async fn identify(State(server): ServerState, mut request: Request, next: Next) -> Response {
+	let user = match server.auth.resolve(request.headers()) {
 		Ok(user) => user,
 		Err(error) => return error.into_response(),
 	};
@@ -289,8 +290,13 @@ async fn identify(State(app): AppState, mut request: Request, next: Next) -> Res
 	let credentials = Credentials {
 		headers: request.headers().clone(),
 	};
+	let tenant = match server.tenant_of(&user) {
+		Ok(tenant) => tenant,
+		Err(error) => return error.into_response(),
+	};
 	request.extensions_mut().insert(user);
 	request.extensions_mut().insert(credentials);
+	request.extensions_mut().insert(tenant);
 	next.run(request).await
 }
 
@@ -344,15 +350,17 @@ fn header_value(value: &str) -> HeaderValue {
 	HeaderValue::from_str(value).unwrap_or_else(|_| HeaderValue::from_static(""))
 }
 
-async fn ready(State(app): AppState) -> Result<&'static str> {
-	blocking(&app, |app| {
-		app.index().ping()?;
+async fn ready(State(server): ServerState) -> Result<&'static str> {
+	crate::server::blocking(&server, |server| {
+		for app in server.tenants() {
+			app.index().ping()?;
+		}
 		Ok("ready")
 	})
 	.await
 }
 
-async fn status(State(app): AppState) -> Result<Json<ops::Status>> {
+async fn status(Extension(app): Tenant) -> Result<Json<ops::Status>> {
 	let model = app.model_status().await;
 	Ok(Json(
 		blocking(&app, move |app| ops::status(app, model)).await?,
@@ -402,35 +410,29 @@ struct SearchAnswer {
 }
 
 async fn search(
-	State(app): AppState,
-	Extension(user): Extension<User>,
+	Extension(app): Tenant,
 	pairs: Result<Query<Vec<(String, String)>>, QueryRejection>,
 ) -> Result<Json<SearchAnswer>> {
 	let Query(pairs) = pairs.map_err(|error| Error::Invalid(error.body_text()))?;
 	let mut query = search_query(pairs)?;
-	query.viewer = user.viewer;
 	let understood = violet_model::understand(&mut query);
 	let result = blocking(&app, move |app| Ok(app.index().search(&query)?)).await?;
 	Ok(Json(SearchAnswer { result, understood }))
 }
 
-async fn facets(
-	State(app): AppState,
-	Extension(user): Extension<User>,
-) -> Result<Json<violet_core::Facets>> {
+async fn facets(Extension(app): Tenant) -> Result<Json<violet_core::Facets>> {
 	Ok(Json(
-		blocking(&app, move |app| Ok(app.index().facets(&user.viewer)?)).await?,
+		blocking(&app, move |app| Ok(app.index().facets()?)).await?,
 	))
 }
 
 async fn document(
-	State(app): AppState,
-	Extension(user): Extension<User>,
+	Extension(app): Tenant,
 	Path(raw): Path<String>,
 ) -> Result<Json<ops::DocumentView>> {
 	let id = id(&raw)?;
 	Ok(Json(
-		blocking(&app, move |app| ops::document_as(app, &user, id)).await?,
+		blocking(&app, move |app| ops::document(app, id)).await?,
 	))
 }
 
@@ -459,14 +461,9 @@ fn disposition(kind: &str, path: &FsPath) -> String {
 	format!("{kind}; filename=\"{ascii}\"; filename*=UTF-8''{encoded}")
 }
 
-async fn file(
-	State(app): AppState,
-	Extension(user): Extension<User>,
-	Path(raw): Path<String>,
-) -> Result<Response> {
+async fn file(Extension(app): Tenant, Path(raw): Path<String>) -> Result<Response> {
 	let id = id(&raw)?;
-	let (absolute, relative, _) =
-		blocking(&app, move |app| ops::document_file_as(app, &user, id)).await?;
+	let (absolute, relative, _) = blocking(&app, move |app| ops::document_file(app, id)).await?;
 	let bytes = tokio::fs::read(&absolute).await?;
 	let guessed = mime_guess::from_path(&relative).first_or_octet_stream();
 	let guessed = match guessed.essence_str() {
@@ -508,8 +505,7 @@ struct PageQuery {
 }
 
 async fn page(
-	State(app): AppState,
-	Extension(user): Extension<User>,
+	Extension(app): Tenant,
 	Path((raw, page)): Path<(String, String)>,
 	query: Result<Query<PageQuery>, QueryRejection>,
 	headers: HeaderMap,
@@ -531,7 +527,7 @@ async fn page(
 		.acquire()
 		.await
 		.map_err(|error| Error::Internal(error.to_string()))?;
-	let (png, tag) = blocking(&app, move |app| ops::page_png(app, &user, id, page, width)).await?;
+	let (png, tag) = blocking(&app, move |app| ops::page_png(app, id, page, width)).await?;
 	let pinned = query
 		.v
 		.as_deref()
@@ -562,7 +558,7 @@ async fn page(
 }
 
 async fn update(
-	State(app): AppState,
+	Extension(app): Tenant,
 	Extension(user): Extension<User>,
 	Path(raw): Path<String>,
 	JsonBody(patch): JsonBody<Patch>,
@@ -574,7 +570,7 @@ async fn update(
 }
 
 async fn reanalyze(
-	State(app): AppState,
+	Extension(app): Tenant,
 	Extension(user): Extension<User>,
 	Path(raw): Path<String>,
 ) -> Result<Json<ops::Changed<ops::DocumentView>>> {
@@ -582,7 +578,7 @@ async fn reanalyze(
 }
 
 async fn reread(
-	State(app): AppState,
+	Extension(app): Tenant,
 	Extension(user): Extension<User>,
 	Path(raw): Path<String>,
 ) -> Result<Json<ops::Changed<ops::DocumentView>>> {
@@ -590,7 +586,7 @@ async fn reread(
 }
 
 async fn replace(
-	State(app): AppState,
+	Extension(app): Tenant,
 	Extension(user): Extension<User>,
 	Path(raw): Path<String>,
 	Upload(mut multipart): Upload,
@@ -627,7 +623,7 @@ struct SplitBody {
 }
 
 async fn split(
-	State(app): AppState,
+	Extension(app): Tenant,
 	Extension(user): Extension<User>,
 	Path(raw): Path<String>,
 	JsonBody(request): JsonBody<SplitBody>,
@@ -648,7 +644,7 @@ struct RotateBody {
 }
 
 async fn rotate(
-	State(app): AppState,
+	Extension(app): Tenant,
 	Extension(user): Extension<User>,
 	Path(raw): Path<String>,
 	JsonBody(request): JsonBody<RotateBody>,
@@ -668,7 +664,7 @@ struct PagesBody {
 }
 
 async fn delete_pages(
-	State(app): AppState,
+	Extension(app): Tenant,
 	Extension(user): Extension<User>,
 	Path(raw): Path<String>,
 	JsonBody(request): JsonBody<PagesBody>,
@@ -683,7 +679,7 @@ async fn delete_pages(
 }
 
 async fn delete(
-	State(app): AppState,
+	Extension(app): Tenant,
 	Extension(user): Extension<User>,
 	Path(raw): Path<String>,
 ) -> Result<Json<serde_json::Value>> {
@@ -697,11 +693,8 @@ struct DuplicatesAnswer {
 	pairs: Vec<[ops::DuplicateView; 2]>,
 }
 
-async fn duplicates(
-	State(app): AppState,
-	Extension(user): Extension<User>,
-) -> Result<Json<DuplicatesAnswer>> {
-	let pairs = blocking(&app, move |app| ops::duplicates_as(app, &user)).await?;
+async fn duplicates(Extension(app): Tenant) -> Result<Json<DuplicatesAnswer>> {
+	let pairs = blocking(&app, ops::duplicates).await?;
 	Ok(Json(DuplicatesAnswer { pairs }))
 }
 
@@ -711,7 +704,7 @@ struct NotDuplicateBody {
 }
 
 async fn not_duplicate(
-	State(app): AppState,
+	Extension(app): Tenant,
 	Extension(user): Extension<User>,
 	Path(raw): Path<String>,
 	JsonBody(request): JsonBody<NotDuplicateBody>,
@@ -729,7 +722,7 @@ struct MergeBody {
 }
 
 async fn merge(
-	State(app): AppState,
+	Extension(app): Tenant,
 	Extension(user): Extension<User>,
 	JsonBody(request): JsonBody<MergeBody>,
 ) -> Result<Json<ops::Changed<ops::DocumentView>>> {
@@ -792,7 +785,7 @@ async fn save_upload(app: &Arc<App>, user: &User, mut field: Field<'_>) -> Resul
 }
 
 async fn upload(
-	State(app): AppState,
+	Extension(app): Tenant,
 	Extension(user): Extension<User>,
 	Upload(mut multipart): Upload,
 ) -> Result<Json<serde_json::Value>> {
@@ -821,7 +814,7 @@ struct ActivityQuery {
 }
 
 async fn activity(
-	State(app): AppState,
+	Extension(app): Tenant,
 	Extension(user): Extension<User>,
 	query: Result<Query<ActivityQuery>, QueryRejection>,
 ) -> Result<Json<Vec<ops::ActivityItem>>> {
@@ -836,34 +829,38 @@ async fn activity(
 }
 
 async fn undo(
-	State(app): AppState,
+	State(server): ServerState,
+	Extension(app): Tenant,
 	Extension(user): Extension<User>,
 	Path(raw): Path<String>,
 ) -> Result<Json<serde_json::Value>> {
 	let id = id(&raw)?;
 	let entry = blocking(&app, move |app| ops::undo_as(app, &user, id)).await?;
+	synced(&server).await?;
 	Ok(Json(json!({ "entry": entry })))
 }
 
+async fn synced(server: &Arc<Server>) -> Result<()> {
+	crate::server::blocking(server, |server| server.sync()).await
+}
+
 async fn mail(
-	State(app): AppState,
+	Extension(app): Tenant,
 	Extension(user): Extension<User>,
 ) -> Result<Json<crate::mail::MailView>> {
 	writer(&user)?;
-	Ok(Json(
-		blocking(&app, move |app| crate::mail::view(app, &user)).await?,
-	))
+	Ok(Json(blocking(&app, crate::mail::view).await?))
 }
 
 async fn mail_reprocess(
-	State(app): AppState,
+	Extension(app): Tenant,
 	Extension(user): Extension<User>,
 	Path(raw): Path<String>,
 ) -> Result<Json<violet_core::ProcessedMail>> {
 	writer(&user)?;
 	let id: i64 = number("id", &raw)?;
 	Ok(Json(
-		blocking(&app, move |app| crate::mail::reprocess(app, id, &user)).await?,
+		blocking(&app, move |app| crate::mail::reprocess(app, id)).await?,
 	))
 }
 
@@ -883,20 +880,17 @@ fn connectors_of(app: &App, user: &User) -> Result<Arc<crate::connectors::Connec
 }
 
 async fn connectors(
-	State(app): AppState,
+	Extension(app): Tenant,
 	Extension(user): Extension<User>,
 ) -> Result<Json<crate::connectors::ConnectorsView>> {
 	let connectors = connectors_of(&app, &user)?;
 	Ok(Json(
-		blocking(&app, move |app| {
-			crate::connectors::view(app, &connectors, &user)
-		})
-		.await?,
+		blocking(&app, move |app| crate::connectors::view(app, &connectors)).await?,
 	))
 }
 
 async fn connector_kinds(
-	State(app): AppState,
+	Extension(app): Tenant,
 	Extension(user): Extension<User>,
 ) -> Result<Json<serde_json::Value>> {
 	let kinds = connectors_of(&app, &user)?.kinds();
@@ -904,7 +898,7 @@ async fn connector_kinds(
 }
 
 async fn connector_add(
-	State(app): AppState,
+	Extension(app): Tenant,
 	Extension(user): Extension<User>,
 	JsonBody(body): JsonBody<crate::connectors::ConnectorInput>,
 ) -> Result<(StatusCode, Json<crate::connectors::ConnectorView>)> {
@@ -914,7 +908,7 @@ async fn connector_add(
 }
 
 async fn connector_replace(
-	State(app): AppState,
+	Extension(app): Tenant,
 	Extension(user): Extension<User>,
 	Path(name): Path<String>,
 	JsonBody(body): JsonBody<crate::connectors::ConnectorInput>,
@@ -922,7 +916,7 @@ async fn connector_replace(
 	let connectors = connectors_of(&app, &user)?;
 	Ok(Json(
 		blocking(&app, move |app| {
-			connectors.replace(app, &name, body, &user)?;
+			connectors.replace(&name, body)?;
 			crate::connectors::one(app, &connectors, &name)
 		})
 		.await?,
@@ -930,23 +924,23 @@ async fn connector_replace(
 }
 
 async fn connector_remove(
-	State(app): AppState,
+	Extension(app): Tenant,
 	Extension(user): Extension<User>,
 	Path(name): Path<String>,
 ) -> Result<Json<serde_json::Value>> {
 	let connectors = connectors_of(&app, &user)?;
 	let removed = name.clone();
-	blocking(&app, move |_| connectors.remove(&removed, &user)).await?;
+	blocking(&app, move |_| connectors.remove(&removed)).await?;
 	Ok(Json(json!({ "name": name, "removed": true })))
 }
 
 async fn connector_run(
-	State(app): AppState,
+	Extension(app): Tenant,
 	Extension(user): Extension<User>,
 	Path(name): Path<String>,
 ) -> Result<(StatusCode, Json<serde_json::Value>)> {
 	let connectors = connectors_of(&app, &user)?;
-	connectors.authorize(&name, &user)?;
+	connectors.authorize(&name)?;
 	if !connectors.wake(&name) {
 		return Err(Error::NotFound(format!("connector {name}")));
 	}
@@ -957,12 +951,12 @@ async fn connector_run(
 }
 
 async fn connector_login(
-	State(app): AppState,
+	Extension(app): Tenant,
 	Extension(user): Extension<User>,
 	Path(name): Path<String>,
 ) -> Result<Json<crate::connectors::LoginView>> {
 	let connectors = connectors_of(&app, &user)?;
-	connectors.authorize(&name, &user)?;
+	connectors.authorize(&name)?;
 	Ok(Json(crate::connectors::login(&connectors, &name).await?))
 }
 
@@ -973,20 +967,20 @@ struct CodeBody {
 }
 
 async fn connector_code(
-	State(app): AppState,
+	Extension(app): Tenant,
 	Extension(user): Extension<User>,
 	Path(name): Path<String>,
 	JsonBody(body): JsonBody<CodeBody>,
 ) -> Result<Json<crate::connectors::LoginView>> {
 	let connectors = connectors_of(&app, &user)?;
-	connectors.authorize(&name, &user)?;
+	connectors.authorize(&name)?;
 	Ok(Json(
 		crate::connectors::submit_code(&connectors, &name, &body.code).await?,
 	))
 }
 
 async fn connector_refetch(
-	State(app): AppState,
+	Extension(app): Tenant,
 	Extension(user): Extension<User>,
 	Path(raw): Path<String>,
 ) -> Result<Json<violet_core::ConnectorItem>> {
@@ -994,14 +988,14 @@ async fn connector_refetch(
 	let id: i64 = number("id", &raw)?;
 	Ok(Json(
 		blocking(&app, move |app| {
-			crate::connectors::refetch(app, &connectors, id, &user)
+			crate::connectors::refetch(app, &connectors, id)
 		})
 		.await?,
 	))
 }
 
 async fn scanners(
-	State(app): AppState,
+	Extension(app): Tenant,
 	Extension(user): Extension<User>,
 ) -> Result<Json<scan::Discovery>> {
 	writer(&user)?;
@@ -1015,7 +1009,7 @@ struct ScannerHosts {
 }
 
 async fn scanner_hosts(
-	State(app): AppState,
+	Extension(app): Tenant,
 	Extension(user): Extension<User>,
 ) -> Result<Json<ScannerHosts>> {
 	admin(&user)?;
@@ -1026,7 +1020,7 @@ async fn scanner_hosts(
 }
 
 async fn set_scanner_hosts(
-	State(app): AppState,
+	Extension(app): Tenant,
 	Extension(user): Extension<User>,
 	JsonBody(body): JsonBody<ScannerHosts>,
 ) -> Result<Json<ScannerHosts>> {
@@ -1044,7 +1038,7 @@ struct ScannerQuery {
 }
 
 async fn scanner_options(
-	State(app): AppState,
+	Extension(app): Tenant,
 	Extension(user): Extension<User>,
 	query: Result<Query<ScannerQuery>, QueryRejection>,
 ) -> Result<Json<scan::Capabilities>> {
@@ -1056,14 +1050,14 @@ async fn scanner_options(
 }
 
 async fn scan_create(
-	State(app): AppState,
+	Extension(app): Tenant,
 	Extension(user): Extension<User>,
 ) -> Result<(StatusCode, Json<scan::SessionView>)> {
 	Ok((StatusCode::CREATED, Json(app.scans.create(&user)?)))
 }
 
 async fn scan_view(
-	State(app): AppState,
+	Extension(app): Tenant,
 	Extension(user): Extension<User>,
 	Path(raw): Path<String>,
 ) -> Result<Json<scan::SessionView>> {
@@ -1072,7 +1066,7 @@ async fn scan_view(
 }
 
 async fn scan_page(
-	State(app): AppState,
+	Extension(app): Tenant,
 	Extension(user): Extension<User>,
 	Path(raw): Path<String>,
 	JsonBody(body): JsonBody<scan::ScanRequest>,
@@ -1081,7 +1075,7 @@ async fn scan_page(
 }
 
 async fn scan_thumbnail(
-	State(app): AppState,
+	Extension(app): Tenant,
 	Extension(user): Extension<User>,
 	Path((raw, page)): Path<(String, String)>,
 ) -> Result<Response> {
@@ -1099,7 +1093,7 @@ async fn scan_thumbnail(
 }
 
 async fn scan_finish(
-	State(app): AppState,
+	Extension(app): Tenant,
 	Extension(user): Extension<User>,
 	Path(raw): Path<String>,
 ) -> Result<Json<scan::Finished>> {
@@ -1107,7 +1101,7 @@ async fn scan_finish(
 }
 
 async fn scan_discard(
-	State(app): AppState,
+	Extension(app): Tenant,
 	Extension(user): Extension<User>,
 	Path(raw): Path<String>,
 ) -> Result<Json<serde_json::Value>> {
@@ -1117,7 +1111,7 @@ async fn scan_discard(
 }
 
 async fn me(
-	State(app): AppState,
+	Extension(app): Tenant,
 	Extension(user): Extension<User>,
 ) -> Result<Json<crate::account::Me>> {
 	Ok(Json(
@@ -1149,11 +1143,11 @@ struct UsersAnswer {
 }
 
 async fn list_users(
-	State(app): AppState,
+	Extension(app): Tenant,
 	Extension(user): Extension<User>,
 ) -> Result<Json<UsersAnswer>> {
 	admin(&user)?;
-	let listed = blocking(&app, users::list).await?;
+	let listed = blocking(&app, |app| users::list(&app.auth)).await?;
 	Ok(Json(UsersAnswer {
 		configured: listed.is_some(),
 		users: listed.unwrap_or_default(),
@@ -1170,7 +1164,8 @@ struct NewUser {
 }
 
 async fn add_user(
-	State(app): AppState,
+	State(server): ServerState,
+	Extension(app): Tenant,
 	Extension(user): Extension<User>,
 	Extension(credentials): Extension<Credentials>,
 	JsonBody(body): JsonBody<NewUser>,
@@ -1188,6 +1183,7 @@ async fn add_user(
 		users::add(app, &user, &check, &body.name, body.role, password)
 	})
 	.await?;
+	synced(&server).await?;
 	Ok(Json(json!({ "entry": entry.id })))
 }
 
@@ -1198,7 +1194,8 @@ struct UserPatch {
 }
 
 async fn update_user(
-	State(app): AppState,
+	State(server): ServerState,
+	Extension(app): Tenant,
 	Extension(user): Extension<User>,
 	Extension(credentials): Extension<Credentials>,
 	Path(name): Path<String>,
@@ -1210,6 +1207,7 @@ async fn update_user(
 		users::update(app, &user, &check, &name, body.role)
 	})
 	.await?;
+	synced(&server).await?;
 	Ok(Json(json!({ "entry": entry.id })))
 }
 
@@ -1220,7 +1218,7 @@ struct NewPassword {
 }
 
 async fn reset_password(
-	State(app): AppState,
+	Extension(app): Tenant,
 	Extension(user): Extension<User>,
 	Extension(credentials): Extension<Credentials>,
 	Path(name): Path<String>,
@@ -1245,7 +1243,8 @@ async fn reset_password(
 }
 
 async fn remove_user(
-	State(app): AppState,
+	State(server): ServerState,
+	Extension(app): Tenant,
 	Extension(user): Extension<User>,
 	Extension(credentials): Extension<Credentials>,
 	Path(name): Path<String>,
@@ -1256,6 +1255,7 @@ async fn remove_user(
 		users::remove(app, &user, &check, &name)
 	})
 	.await?;
+	synced(&server).await?;
 	Ok(Json(json!({ "entry": entry.id })))
 }
 
@@ -1269,7 +1269,7 @@ struct NewToken {
 }
 
 async fn add_token(
-	State(app): AppState,
+	Extension(app): Tenant,
 	Extension(user): Extension<User>,
 	Extension(credentials): Extension<Credentials>,
 	Path(name): Path<String>,
@@ -1293,7 +1293,7 @@ async fn add_token(
 }
 
 async fn revoke_token(
-	State(app): AppState,
+	Extension(app): Tenant,
 	Extension(user): Extension<User>,
 	Extension(credentials): Extension<Credentials>,
 	Path((name, token)): Path<(String, String)>,
@@ -1304,21 +1304,6 @@ async fn revoke_token(
 		users::revoke_token(app, &user, &check, &name, &token)
 	})
 	.await?;
-	Ok(Json(json!({ "entry": entry.id })))
-}
-
-async fn areas(State(app): AppState, Extension(user): Extension<User>) -> Result<Json<Areas>> {
-	admin(&user)?;
-	Ok(Json(blocking(&app, users::areas).await?))
-}
-
-async fn set_areas(
-	State(app): AppState,
-	Extension(user): Extension<User>,
-	JsonBody(body): JsonBody<Areas>,
-) -> Result<Json<serde_json::Value>> {
-	admin(&user)?;
-	let entry = blocking(&app, move |app| users::set_areas(app, &user, body)).await?;
 	Ok(Json(json!({ "entry": entry.id })))
 }
 

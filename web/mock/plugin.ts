@@ -54,7 +54,7 @@ async function route(
 		return answer(res, { status: 204, cookie: null });
 	}
 	auth.checkCsrf(method, req.headers);
-	const accounts = ['auth', 'account', 'me', 'users', 'areas'].includes(parts[0] ?? '');
+	const accounts = ['auth', 'account', 'me', 'users'].includes(parts[0] ?? '');
 	const handled = auth.handle(method, parts, req.headers, accounts ? await json() : null);
 	if (handled) return answer(res, handled);
 	if (!auth.viewer(req.headers)) throw new MockError(401, 'sign in');
@@ -88,7 +88,7 @@ async function route(
 		if (method === 'GET' && name === 'kinds') return send(res, 200, connectors.kinds());
 		if (method === 'POST' && !name) return send(res, 201, connectors.create(await json(), me));
 		if (method === 'POST' && name === 'items' && step === 'refetch') {
-			return send(res, 200, connectors.refetch(Number(action)));
+			return send(res, 200, connectors.refetch(Number(action), me));
 		}
 		if (method === 'PUT' && name && !action) {
 			return send(res, 200, connectors.replace(name, await json(), me));

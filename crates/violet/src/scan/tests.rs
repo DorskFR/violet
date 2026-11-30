@@ -578,6 +578,50 @@ async fn a_session_collects_pages_and_finishes_into_one_pdf_in_the_inbox() {
 }
 
 #[tokio::test]
+async fn a_scan_is_finished_into_the_inbox_of_the_user_who_scanned_only() {
+	let dir = tempfile::tempdir().unwrap();
+	let server = crate::Server::open(dir.path(), Models::default()).unwrap();
+	let (alexs, sams) = (
+		server.tenant("alex").unwrap(),
+		server.tenant("sam").unwrap(),
+	);
+	let fake = FakeSaned::start(Script {
+		frames: vec![gray_frame(300, 600, vec![vec![200; 300 * 600]])],
+		..script()
+	})
+	.await;
+	set_hosts(&alexs, &[fake.host().to_string()]).unwrap();
+	assert_eq!(hosts(&sams).unwrap(), [fake.host()]);
+	let (alex, sam) = (person("alex"), person("sam"));
+	let session = sams.scans.create(&sam).unwrap();
+	let request = ScanRequest {
+		host: fake.host().to_string(),
+		device: "test:0".into(),
+		settings: Settings::default(),
+	};
+	scan_page_with(&sams, &sam, session.id, request, QUICK)
+		.await
+		.unwrap();
+	for (library, who) in [(&alexs, &alex), (&alexs, &sam), (&sams, &alex)] {
+		assert!(matches!(
+			finish(library, who, session.id).await,
+			Err(Error::NotFound(_))
+		));
+	}
+	let finished = finish(&sams, &sam, session.id).await.unwrap();
+	let pdf = std::fs::read(dir.path().join("users/sam/inbox").join(&finished.file)).unwrap();
+	assert!(
+		std::fs::read_dir(alexs.library.inbox())
+			.unwrap()
+			.next()
+			.is_none()
+	);
+	let sha = violet_core::hash::sha256(&pdf);
+	assert_eq!(sams.index().uploader(&sha).unwrap().as_deref(), Some("sam"));
+	assert_eq!(alexs.index().uploader(&sha).unwrap(), None);
+}
+
+#[tokio::test]
 async fn sessions_are_bounded_discarded_and_expire() {
 	let dir = tempfile::tempdir().unwrap();
 	let app = App::open(dir.path(), Models::default()).unwrap();

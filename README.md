@@ -13,7 +13,7 @@ Reads, splits, names and files the documents dropped in a folder, and serves a s
   <img alt="violet search page: filters for area, type, issuer, year, amount and tags on the left, and a list of Japanese and English receipts, bills, invoices and payslips with issuer, date, tags and amount" src="docs/assets/screenshot-light.png" width="900">
 </picture>
 
-PDFs, scans, photos, office files and emails go into `inbox/`. A vision model behind any OpenAI-compatible endpoint reads pages without a text layer, splits multi-document scans, and extracts title, issuer, date, tags and amounts; violet then files each document as `library/<Area>/<YYYY>/<YYYY-MM-DD> <Issuer> <Title>.pdf` next to a JSON sidecar.
+PDFs, scans, photos, office files and emails go into the inbox of a user's library, `users/<name>/inbox/`. A vision model behind any OpenAI-compatible endpoint reads pages without a text layer, splits multi-document scans, and extracts title, issuer, date, tags and amounts; violet then files each document as `users/<name>/library/<Area>/<YYYY>/<YYYY-MM-DD> <Issuer> <Title>.pdf` next to a JSON sidecar. Every user has their own library, inbox, scans and connectors, and sees nothing of anyone else's.
 
 ## Features
 
@@ -40,7 +40,7 @@ services:
 
 ```sh
 docker compose up -d
-cp ~/Downloads/*.pdf docs/inbox/
+cp ~/Downloads/*.pdf docs/users/admin/inbox/
 ```
 
 Open http://localhost:8080. Filed documents appear within seconds per text page; OCR takes longer per scanned page. Back up `./docs`.
@@ -49,7 +49,8 @@ Open http://localhost:8080. Filed documents appear within seconds per text page;
 
 | Variable | Default | Effect |
 |---|---|---|
-| `VIOLET_LIBRARY` | `/library` | Library root (`inbox/`, `library/`, journal, index) |
+| `VIOLET_LIBRARY` | `/library` | Root: the users file and server settings, and `users/<name>/` with each user's library (`inbox/`, `library/`, journal, index, connectors); without a users file everything runs as the implicit admin in `users/admin/` |
+| `VIOLET_MIGRATE_TO` | the only admin | Whose library a root laid out with one library (`library/`, `inbox/`, … at the root) becomes when violet moves it into `users/<name>/` at startup; violet refuses to start when the users file has no admin or several |
 | `VIOLET_LISTEN` | `0.0.0.0:8080` | HTTP address |
 | `VIOLET_VISION_URL` | unset | OpenAI-compatible base URL for OCR and analysis |
 | `VIOLET_VISION_MODEL` | unset | Model name sent to that endpoint |
@@ -59,7 +60,7 @@ Open http://localhost:8080. Filed documents appear within seconds per text page;
 | `VIOLET_JOB_TIMEOUT` | `14400` | Seconds reading and analysing one inbox file may take before its job fails |
 | `VIOLET_LOGIN` | `off` | Accounts: `off`, `optional` (sign-in works, anonymous requests are still the admin) or `required`; see [docs/design/multi-user.md](docs/design/multi-user.md) |
 | `VIOLET_PUBLIC_URL` | unset | Origin the browser uses, e.g. `https://violet.example` (https unless `localhost`); required unless `VIOLET_LOGIN` is `off` (passkeys are bound to it) |
-| `VIOLET_SETUP_TOKEN` | generated | Token that creates the first admin; without it violet writes one to `.setup-token` in the library, printed by `violet setup-token` |
+| `VIOLET_SETUP_TOKEN` | generated | Token that creates the first admin; without it violet writes one to `.setup-token` at the root, printed by `violet setup-token` |
 | `VIOLET_TRUSTED_PROXIES` | unset | Addresses or CIDR blocks whose `X-Forwarded-For` is believed for the login rate limit |
 
 Library layout: [crates/violet-core/src/library.rs](crates/violet-core/src/library.rs). HTTP API: [docs/api.md](docs/api.md). Scanning from SANE scanners: [docs/scanning.md](docs/scanning.md).

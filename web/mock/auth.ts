@@ -1,6 +1,5 @@
 import { randomBytes } from 'node:crypto';
 import type {
-	Areas,
 	AuthState,
 	LoginMode,
 	Me,
@@ -120,7 +119,6 @@ export class MockAuth {
 	mode: LoginMode;
 	private users: MockUser[] = [];
 	private configured = false;
-	private areas: Areas = { private: [] };
 	private sessions = new Map<string, MockSession>();
 	private ceremonies = new Map<string, Ceremony>();
 	private failures = new Map<string, number>();
@@ -161,14 +159,12 @@ export class MockAuth {
 			},
 		];
 		this.configured = true;
-		this.areas = { private: [{ area: 'Health', members: ['alex', 'sam'] }] };
 	}
 
 	reset(options: { mode?: LoginMode; setup?: boolean }) {
 		this.mode = options.mode ?? 'optional';
 		this.users = [];
 		this.configured = false;
-		this.areas = { private: [] };
 		this.sessions.clear();
 		this.ceremonies.clear();
 		this.failures.clear();
@@ -213,7 +209,7 @@ export class MockAuth {
 			role: user.role,
 			scope: user.role === 'admin' ? 'admin' : ('write' as Scope),
 			via: session ? 'session' : 'token',
-			areas: this.areas.private.filter((a) => a.members.includes(user.name)).map((a) => a.area),
+			areas: [],
 			users: this.configured,
 			password: user.password !== null,
 			passkeys: user.passkeys.map((p) => p.name),
@@ -281,11 +277,10 @@ export class MockAuth {
 	}
 
 	private change(me: Me, file: string, summary: string, apply: () => void): string {
-		const before = structuredClone({ users: this.users, areas: this.areas, c: this.configured });
+		const before = structuredClone({ users: this.users, c: this.configured });
 		apply();
 		return this.journal(this.actor(me), file, summary, () => {
 			this.users = before.users;
-			this.areas = before.areas;
 			this.configured = before.c;
 		});
 	}
@@ -306,7 +301,7 @@ export class MockAuth {
 		this.failures.set(name, (this.failures.get(name) ?? 0) + 1);
 	}
 
-	/** Answers the auth, account, me, users and areas endpoints; null for any other path. */
+	/** Answers the auth, account, me and users endpoints; null for any other path. */
 	handle(method: string, parts: string[], headers: Headers, body: unknown): Answer | null {
 		const [root, a, b, c] = parts;
 		const me = this.viewer(headers);
@@ -555,21 +550,6 @@ export class MockAuth {
 		if (root === 'me' && method === 'GET' && !a) {
 			if (!me) throw new MockError(401, 'sign in');
 			return { status: 200, body: me };
-		}
-
-		if (root === 'areas') {
-			if (method === 'GET') {
-				if (!me) throw new MockError(401, 'sign in');
-				return { status: 200, body: this.areas };
-			}
-			if (method === 'PUT') {
-				const by = this.admin(me);
-				const next = body as Areas;
-				const entry = this.change(by, '.areas.json', 'Changed the private areas', () => {
-					this.areas = { private: next.private ?? [] };
-				});
-				return { status: 200, body: { entry } };
-			}
 		}
 
 		if (root === 'users') {

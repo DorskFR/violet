@@ -37,7 +37,7 @@ impl Api {
 		let fake = splitting_fake().await;
 		let harness = Harness::new(fake.models());
 		harness.ingest("three.pdf", &three_pages()).await;
-		let router = router(harness.app.clone());
+		let router = router(harness.server.clone());
 		Self { harness, router }
 	}
 

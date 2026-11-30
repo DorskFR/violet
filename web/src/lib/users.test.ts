@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Me } from './api';
-import { canWrite, cleanAreas, expiryFromDate, isAdmin, isExpired, parseNames } from './users';
+import { canWrite, expiryFromDate, isAdmin, isExpired, parseNames } from './users';
 
 const me = (over: Partial<Me>): Me => ({
 	csrf: 'c',
@@ -71,21 +71,5 @@ describe('isExpired', () => {
 		expect(isExpired({ name: 't', scope: 'read', expires: '2027-01-02T00:00:00Z' }, now)).toBe(
 			false,
 		);
-	});
-});
-
-describe('cleanAreas', () => {
-	it('trims names, drops empty and repeated areas and repeated members', () => {
-		expect(
-			cleanAreas([
-				{ area: ' Health/Sam ', members: ['sam', 'sam', ' '] },
-				{ area: '', members: ['alex'] },
-				{ area: 'Health/Sam', members: ['alex'] },
-				{ area: 'Tax', members: [] },
-			]),
-		).toEqual([
-			{ area: 'Health/Sam', members: ['sam'] },
-			{ area: 'Tax', members: [] },
-		]);
 	});
 });

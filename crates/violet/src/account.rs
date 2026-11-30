@@ -22,20 +22,20 @@ use serde_json::{Value, json};
 use time::OffsetDateTime;
 use violet_core::Session;
 
-use crate::app::blocking;
 use crate::auth::{
 	LoginMode, Role, Scope, StoredPasskey, User, Via, passkey_credential, password_credential,
 	session_cookie, valid_label,
 };
-use crate::http::{AppState, JsonBody, csrf, from_a_page, writes};
+use crate::http::{JsonBody, ServerState, csrf, from_a_page, writes};
 use crate::login::{self, WRONG_PASSKEY, WRONG_PASSWORD, check_password};
 use crate::passkeys::{Store, refused, sign_in_refused};
+use crate::server::blocking;
 use crate::users::{self, NO_CHECK, PasskeyView};
-use crate::{App, Error, Result};
+use crate::{App, Error, Result, Server};
 
 const SESSION_ID: usize = 16;
 
-pub fn router(app: Arc<App>) -> Router<Arc<App>> {
+pub fn router(server: Arc<Server>) -> Router<Arc<Server>> {
 	let auth = Router::new()
 		.route("/auth", get(state))
 		.route("/auth/setup/start", post(setup_start))
@@ -45,7 +45,10 @@ pub fn router(app: Arc<App>) -> Router<Arc<App>> {
 		.route("/auth/passkey/autofill", post(passkey_autofill))
 		.route("/auth/passkey/finish", post(passkey_finish))
 		.route("/auth/logout", post(logout))
-		.layer(middleware::from_fn_with_state(app.clone(), maybe_identify));
+		.layer(middleware::from_fn_with_state(
+			server.clone(),
+			maybe_identify,
+		));
 	let account = Router::new()
 		.route("/account/password", put(change_password))
 		.route("/account/passkeys", get(passkeys))
@@ -57,7 +60,7 @@ pub fn router(app: Arc<App>) -> Router<Arc<App>> {
 		)
 		.route("/account/sessions", get(sessions))
 		.route("/account/sessions/{id}", delete(end_session))
-		.layer(middleware::from_fn_with_state(app, signed_in));
+		.layer(middleware::from_fn_with_state(server, signed_in));
 	auth.merge(account)
 }
 
@@ -78,13 +81,13 @@ impl<S: Send + Sync> FromRequestParts<S> for Peer {
 }
 
 /// The user of a request that may have none.
-async fn maybe_identify(State(app): AppState, mut request: Request, next: Next) -> Response {
+async fn maybe_identify(State(server): ServerState, mut request: Request, next: Next) -> Response {
 	if writes(request.method())
-		&& let Err(error) = enabled(&app)
+		&& let Err(error) = enabled(&server)
 	{
 		return error.into_response();
 	}
-	let user = match app.auth.resolve(request.headers()) {
+	let user = match server.auth.resolve(request.headers()) {
 		Ok(user) => Some(user),
 		Err(Error::Unauthorized(_)) => None,
 		Err(error) => return error.into_response(),
@@ -94,11 +97,11 @@ async fn maybe_identify(State(app): AppState, mut request: Request, next: Next) 
 }
 
 /// Lets through only requests signed in with a session, and checks their CSRF token.
-async fn signed_in(State(app): AppState, mut request: Request, next: Next) -> Response {
-	if app.auth.mode() == LoginMode::Off {
+async fn signed_in(State(server): ServerState, mut request: Request, next: Next) -> Response {
+	if server.auth.mode() == LoginMode::Off {
 		return Error::NotFound("no such endpoint".into()).into_response();
 	}
-	let user = match app.auth.resolve(request.headers()) {
+	let user = match server.auth.resolve(request.headers()) {
 		Ok(user) => user,
 		Err(error) => return error.into_response(),
 	};
@@ -114,8 +117,8 @@ async fn signed_in(State(app): AppState, mut request: Request, next: Next) -> Re
 	next.run(request).await
 }
 
-fn enabled(app: &App) -> Result<()> {
-	match app.auth.mode() {
+fn enabled(server: &Server) -> Result<()> {
+	match server.auth.mode() {
 		LoginMode::Off => Err(Error::NotFound("no such endpoint".into())),
 		_ => Ok(()),
 	}
@@ -135,7 +138,7 @@ pub struct Me {
 	role: Role,
 	scope: Scope,
 	via: Via,
-	/// The areas of the documents this user can see.
+	/// The areas of the documents of this user's library.
 	areas: Vec<String>,
 	/// Whether the library has a users file.
 	users: bool,
@@ -146,7 +149,7 @@ pub struct Me {
 pub fn me(app: &App, user: User) -> Result<Me> {
 	let areas = app
 		.index()
-		.facets(&user.viewer)?
+		.facets()?
 		.areas
 		.into_iter()
 		.map(|facet| facet.value)
@@ -186,27 +189,29 @@ struct AuthState {
 }
 
 async fn state(
-	State(app): AppState,
+	State(server): ServerState,
 	Extension(user): Extension<Option<User>>,
 ) -> Result<Json<AuthState>> {
-	blocking(&app, move |app| {
-		let mode = app.auth.mode();
-		let set_up = app
+	blocking(&server, move |server| {
+		let mode = server.auth.mode();
+		let set_up = server
 			.auth
 			.users()?
 			.is_some_and(|users| users.any_credential());
 		Ok(Json(AuthState {
 			mode,
 			setup: mode != LoginMode::Off && !set_up,
-			user: user.map(|user| me(app, user)).transpose()?,
+			user: user
+				.map(|user| me(server.tenant_of(&user)?.as_ref(), user))
+				.transpose()?,
 		}))
 	})
 	.await
 }
 
 /// The answer of a sign-in: who it is, with the cookie of the new session.
-fn signed_in_as(app: &App, token: &str, session: &Session) -> Result<Response> {
-	let users = app.auth.users()?;
+fn signed_in_as(server: &Server, token: &str, session: &Session) -> Result<Response> {
+	let users = server.auth.users()?;
 	let account = users
 		.as_deref()
 		.and_then(|users| users.get(&session.user))
@@ -215,7 +220,6 @@ fn signed_in_as(app: &App, token: &str, session: &Session) -> Result<Response> {
 		name: Some(account.name.clone()),
 		role: account.role,
 		scope: account.role.scope(),
-		viewer: app.auth.viewer(Some(&account.name))?,
 		via: Via::Session,
 		session: Some(crate::auth::SessionRef {
 			hash: session.hash.clone(),
@@ -224,7 +228,7 @@ fn signed_in_as(app: &App, token: &str, session: &Session) -> Result<Response> {
 			signed_in: session.signed_in,
 		}),
 	};
-	let mut response = Json(me(app, user)?).into_response();
+	let mut response = Json(me(server.tenant(&account.name)?.as_ref(), user)?).into_response();
 	response
 		.headers_mut()
 		.insert(SET_COOKIE, login::set_cookie(token));
@@ -240,26 +244,32 @@ fn label(headers: &HeaderMap) -> String {
 }
 
 async fn open(
-	app: &Arc<App>,
+	server: &Arc<Server>,
 	headers: &HeaderMap,
 	user: String,
 	credential: String,
 ) -> Result<Response> {
 	let label = label(headers);
-	blocking(app, move |app| {
-		let (token, session) =
-			login::open_session(app.auth.sessions()?, &user, credential, label, None, None)?;
-		signed_in_as(app, &token, &session)
+	blocking(server, move |server| {
+		let (token, session) = login::open_session(
+			server.auth.sessions()?,
+			&user,
+			credential,
+			label,
+			None,
+			None,
+		)?;
+		signed_in_as(server, &token, &session)
 	})
 	.await
 }
 
-fn client(app: &App, headers: &HeaderMap, peer: Option<IpAddr>) -> Option<IpAddr> {
-	login::client(headers, peer, &app.auth.config().trusted_proxies)
+fn client(server: &Server, headers: &HeaderMap, peer: Option<IpAddr>) -> Option<IpAddr> {
+	login::client(headers, peer, &server.auth.config().trusted_proxies)
 }
 
-fn wait(app: &App, name: Option<&str>, address: Option<IpAddr>) -> Result<()> {
-	match app.auth.login.limited(name, address) {
+fn wait(server: &Server, name: Option<&str>, address: Option<IpAddr>) -> Result<()> {
+	match server.auth.login.limited(name, address) {
 		Some(wait) => Err(Error::TooMany(wait.as_secs_f64().ceil() as u64)),
 		None => Ok(()),
 	}
@@ -273,29 +283,29 @@ struct Credentials {
 }
 
 async fn sign_in(
-	State(app): AppState,
+	State(server): ServerState,
 	Peer(peer): Peer,
 	headers: HeaderMap,
 	JsonBody(body): JsonBody<Credentials>,
 ) -> Result<Response> {
-	enabled(&app)?;
+	enabled(&server)?;
 	from_a_page(&headers)?;
-	let address = client(&app, &headers, peer);
-	wait(&app, Some(&body.name), address)?;
-	let account = app
+	let address = client(&server, &headers, peer);
+	wait(&server, Some(&body.name), address)?;
+	let account = server
 		.auth
 		.users()?
 		.and_then(|users| users.get(&body.name).cloned());
 	let phc = account
 		.as_ref()
 		.and_then(|account| account.password.clone());
-	let right = app.auth.login.verify(phc.clone(), body.password).await?;
+	let right = server.auth.login.verify(phc.clone(), body.password).await?;
 	match (account, phc) {
 		(Some(account), Some(phc)) if right => {
-			open(&app, &headers, account.name, password_credential(&phc)).await
+			open(&server, &headers, account.name, password_credential(&phc)).await
 		}
 		_ => {
-			app.auth.login.failed(Some(&body.name), address);
+			server.auth.login.failed(Some(&body.name), address);
 			Err(Error::Unauthorized(WRONG_PASSWORD.into()))
 		}
 	}
@@ -358,13 +368,13 @@ fn creation(credential: Value) -> Result<RegisterPublicKeyCredential> {
 }
 
 /// Only the implicit admin, while no account can sign in, creates the first admin.
-fn may_set_up(app: &App, user: Option<User>) -> Result<User> {
+fn may_set_up(server: &Server, user: Option<User>) -> Result<User> {
 	let Some(user) = user.filter(|user| user.via == Via::Implicit) else {
 		return Err(Error::Forbidden(
 			"only the implicit admin can set the library up".into(),
 		));
 	};
-	if !app.auth.needs_setup()? {
+	if !server.auth.needs_setup()? {
 		return Err(Error::Conflict("the library is set up already".into()));
 	}
 	Ok(user)
@@ -372,32 +382,32 @@ fn may_set_up(app: &App, user: Option<User>) -> Result<User> {
 
 /// The setup token a request carries, once it is checked; a wrong one counts as a failed
 /// sign-in of its address.
-fn setup_token(app: &App, token: &str, address: Option<IpAddr>) -> Result<String> {
-	wait(app, None, address)?;
+fn setup_token(server: &Server, token: &str, address: Option<IpAddr>) -> Result<String> {
+	wait(server, None, address)?;
 	let token = token.trim();
-	if token.is_empty() || !app.auth.is_setup_token(token)? {
-		app.auth.login.failed(None, address);
+	if token.is_empty() || !server.auth.is_setup_token(token)? {
+		server.auth.login.failed(None, address);
 		return Err(Error::Forbidden("the setup token is wrong".into()));
 	}
 	Ok(token.to_string())
 }
 
 async fn setup_start(
-	State(app): AppState,
+	State(server): ServerState,
 	Extension(user): Extension<Option<User>>,
 	Peer(peer): Peer,
 	headers: HeaderMap,
 	JsonBody(body): JsonBody<SetUp>,
 ) -> Result<Json<RegistrationChallenge>> {
-	enabled(&app)?;
+	enabled(&server)?;
 	from_a_page(&headers)?;
-	let kagi = app.auth.passkeys()?;
-	let address = client(&app, &headers, peer);
-	may_set_up(&app, user)?;
-	let token = setup_token(&app, &body.token, address)?;
+	let kagi = server.auth.passkeys()?;
+	let address = client(&server, &headers, peer);
+	may_set_up(&server, user)?;
+	let token = setup_token(&server, &body.token, address)?;
 	let name = body.name.trim().to_string();
 	crate::auth::valid_name("user", &name)?;
-	let name = app
+	let name = server
 		.auth
 		.users()?
 		.and_then(|users| users.get(&name).map(|account| account.name.clone()))
@@ -410,7 +420,7 @@ async fn setup_start(
 	let proof = Proof::Grant {
 		grant: "setup".into(),
 	};
-	let store = Store::new(&app);
+	let store = Store::new(&server);
 	Ok(Json(
 		kagi.start_registration(&store, account, proof, &token, address)
 			.await
@@ -419,21 +429,21 @@ async fn setup_start(
 }
 
 async fn setup_finish(
-	State(app): AppState,
+	State(server): ServerState,
 	Extension(user): Extension<Option<User>>,
 	Peer(peer): Peer,
 	headers: HeaderMap,
 	JsonBody(body): JsonBody<SetUpFinish>,
 ) -> Result<Response> {
-	enabled(&app)?;
+	enabled(&server)?;
 	from_a_page(&headers)?;
-	let kagi = app.auth.passkeys()?;
-	let address = client(&app, &headers, peer);
-	let user = may_set_up(&app, user)?;
-	let token = setup_token(&app, &body.token, address)?;
+	let kagi = server.auth.passkeys()?;
+	let address = client(&server, &headers, peer);
+	let user = may_set_up(&server, user)?;
+	let token = setup_token(&server, &body.token, address)?;
 	let credential = creation(body.credential)?;
 	let enrolment = kagi
-		.finish_enrolment(&Store::new(&app), &body.ceremony, &token, &credential)
+		.finish_enrolment(&Store::new(&server), &body.ceremony, &token, &credential)
 		.await
 		.map_err(|error| {
 			tracing::info!(%error, "first passkey refused");
@@ -447,13 +457,13 @@ async fn setup_finish(
 	};
 	let owner = enrolment.user;
 	let account = owner.clone();
-	blocking(&app, move |app| {
-		users::set_up(app, &user, &account, stored)?;
-		app.auth.setup_done();
+	blocking(&server, move |server| {
+		users::set_up(server.tenant(&account)?.as_ref(), &user, &account, stored)?;
+		server.auth.setup_done();
 		Ok(())
 	})
 	.await?;
-	open(&app, &headers, owner, session).await
+	open(&server, &headers, owner, session).await
 }
 
 fn now() -> OffsetDateTime {
@@ -462,25 +472,25 @@ fn now() -> OffsetDateTime {
 }
 
 async fn passkey_start(
-	State(app): AppState,
+	State(server): ServerState,
 	Peer(peer): Peer,
 	headers: HeaderMap,
 	JsonBody(body): JsonBody<MaybeNamed>,
 ) -> Result<Json<SignInChallenge>> {
-	enabled(&app)?;
+	enabled(&server)?;
 	from_a_page(&headers)?;
-	let kagi = app.auth.passkeys()?;
-	let address = client(&app, &headers, peer);
+	let kagi = server.auth.passkeys()?;
+	let address = client(&server, &headers, peer);
 	let name = body.name();
-	wait(&app, name, address)?;
+	wait(&server, name, address)?;
 	let challenge = match name {
 		None => kagi.start_discoverable(address, false).await,
 		Some(name) => {
-			let user = app
+			let user = server
 				.auth
 				.users()?
 				.and_then(|users| users.get(name).map(|account| account.name.clone()));
-			kagi.start_sign_in(&Store::new(&app), name, user.as_ref(), address)
+			kagi.start_sign_in(&Store::new(&server), name, user.as_ref(), address)
 				.await
 		}
 	};
@@ -489,15 +499,15 @@ async fn passkey_start(
 
 /// A sign-in offered in the name field's autofill, finished by `passkey_finish`.
 async fn passkey_autofill(
-	State(app): AppState,
+	State(server): ServerState,
 	Peer(peer): Peer,
 	headers: HeaderMap,
 ) -> Result<Json<SignInChallenge>> {
-	enabled(&app)?;
+	enabled(&server)?;
 	from_a_page(&headers)?;
-	let kagi = app.auth.passkeys()?;
-	let address = client(&app, &headers, peer);
-	wait(&app, None, address)?;
+	let kagi = server.auth.passkeys()?;
+	let address = client(&server, &headers, peer);
+	wait(&server, None, address)?;
 	Ok(Json(
 		kagi.start_discoverable(address, true)
 			.await
@@ -506,39 +516,39 @@ async fn passkey_autofill(
 }
 
 async fn passkey_finish(
-	State(app): AppState,
+	State(server): ServerState,
 	Peer(peer): Peer,
 	headers: HeaderMap,
 	JsonBody(body): JsonBody<Finish>,
 ) -> Result<Response> {
-	enabled(&app)?;
+	enabled(&server)?;
 	from_a_page(&headers)?;
-	let kagi = app.auth.passkeys()?;
-	let address = client(&app, &headers, peer);
-	wait(&app, None, address)?;
+	let kagi = server.auth.passkeys()?;
+	let address = client(&server, &headers, peer);
+	wait(&server, None, address)?;
 	let credential: PublicKeyCredential = serde_json::from_value(body.credential)
 		.map_err(|_| Error::Unauthorized(WRONG_PASSKEY.into()))?;
 	let signed_in = kagi
-		.finish_sign_in(&Store::new(&app), &body.ceremony, &credential)
+		.finish_sign_in(&Store::new(&server), &body.ceremony, &credential)
 		.await
-		.map_err(|error| sign_in_refused(&app.auth.login, error, address))?;
+		.map_err(|error| sign_in_refused(&server.auth.login, error, address))?;
 	let session = passkey_credential(&signed_in.passkey);
-	open(&app, &headers, signed_in.user, session).await
+	open(&server, &headers, signed_in.user, session).await
 }
 
 async fn logout(
-	State(app): AppState,
+	State(server): ServerState,
 	Extension(user): Extension<Option<User>>,
 	headers: HeaderMap,
 ) -> Result<Response> {
-	enabled(&app)?;
+	enabled(&server)?;
 	if let Some(user) = user.as_ref().filter(|user| user.via == Via::Session) {
 		csrf(&headers, user)?;
 	}
 	if let Some(token) = session_cookie(&headers) {
 		let hash = violet_core::hash::sha256(token.as_bytes());
-		blocking(&app, move |app| {
-			app.auth.sessions()?.delete(&hash)?;
+		blocking(&server, move |server| {
+			server.auth.sessions()?.delete(&hash)?;
 			Ok(())
 		})
 		.await?;
@@ -559,14 +569,14 @@ struct PasswordChange {
 }
 
 async fn change_password(
-	State(app): AppState,
+	State(server): ServerState,
 	Extension(user): Extension<User>,
 	Peer(peer): Peer,
 	headers: HeaderMap,
 	JsonBody(body): JsonBody<PasswordChange>,
 ) -> Result<Response> {
 	let name = name_of(&user)?.to_string();
-	let account = app
+	let account = server
 		.auth
 		.users()?
 		.and_then(|users| users.get(&name).cloned())
@@ -574,22 +584,22 @@ async fn change_password(
 	check_password(&name, &body.password)?;
 	let proved = account.password.is_some();
 	if let Some(phc) = &account.password {
-		let address = client(&app, &headers, peer);
-		wait(&app, Some(&name), address)?;
+		let address = client(&server, &headers, peer);
+		wait(&server, Some(&name), address)?;
 		let Some(current) = body.current else {
 			return Err(Error::Invalid("give the current password".into()));
 		};
-		if !app.auth.login.verify(Some(phc.clone()), current).await? {
-			app.auth.login.failed(Some(&name), address);
+		if !server.auth.login.verify(Some(phc.clone()), current).await? {
+			server.auth.login.failed(Some(&name), address);
 			return Err(Error::Forbidden("the current password is wrong".into()));
 		}
 	}
-	let phc = app.auth.login.hash(body.password).await?;
+	let phc = server.auth.login.hash(body.password).await?;
 	let label = label(&headers);
-	let (entry, token) = blocking(&app, move |app| {
+	let (entry, token) = blocking(&server, move |server| {
 		let credential = password_credential(&phc);
 		let entry = users::set_password(
-			app,
+			server.tenant_of(&user)?.as_ref(),
 			&user,
 			NO_CHECK,
 			&name,
@@ -599,7 +609,7 @@ async fn change_password(
 		let Some(session) = &user.session else {
 			return Ok((entry, None));
 		};
-		let sessions = app.auth.sessions()?;
+		let sessions = server.auth.sessions()?;
 		sessions.delete(&session.hash)?;
 		let csrf = Some(session.csrf.clone());
 		let signed_in = (!proved).then_some(session.signed_in);
@@ -617,12 +627,13 @@ async fn change_password(
 }
 
 async fn passkeys(
-	State(app): AppState,
+	State(server): ServerState,
 	Extension(user): Extension<User>,
 ) -> Result<Json<Vec<PasskeyView>>> {
 	let name = name_of(&user)?;
 	Ok(Json(
-		app.auth
+		server
+			.auth
 			.users()?
 			.and_then(|users| {
 				users
@@ -669,31 +680,32 @@ fn new_label(
 	}
 }
 
-fn own_account(app: &App, user: &User) -> Result<crate::auth::Account> {
+fn own_account(server: &Server, user: &User) -> Result<crate::auth::Account> {
 	let name = name_of(user)?;
-	app.auth
+	server
+		.auth
 		.users()?
 		.and_then(|users| users.get(name).cloned())
 		.ok_or_else(|| Error::Forbidden("sign in first".into()))
 }
 
 async fn register_start(
-	State(app): AppState,
+	State(server): ServerState,
 	Extension(user): Extension<User>,
 	Peer(peer): Peer,
 	headers: HeaderMap,
 	JsonBody(body): JsonBody<MaybeNamed>,
 ) -> Result<Json<RegistrationChallenge>> {
-	let kagi = app.auth.passkeys()?;
-	let account = own_account(&app, &user)?;
+	let kagi = server.auth.passkeys()?;
+	let account = own_account(&server, &user)?;
 	let label = new_label(&account, body.name(), &headers)?;
-	let address = client(&app, &headers, peer);
+	let address = client(&server, &headers, peer);
 	let passkey_account = kagi::Account {
 		user: account.name.clone(),
 		name: &account.name,
 		display_name: &account.name,
 	};
-	let store = Store::by(&app, &user);
+	let store = Store::by(&server, &user);
 	Ok(Json(
 		kagi.start_registration_with(
 			&store,
@@ -709,13 +721,13 @@ async fn register_start(
 }
 
 async fn register_finish(
-	State(app): AppState,
+	State(server): ServerState,
 	Extension(user): Extension<User>,
 	JsonBody(body): JsonBody<AddFinish>,
 ) -> Result<Json<Value>> {
-	let kagi = app.auth.passkeys()?;
+	let kagi = server.auth.passkeys()?;
 	let credential = creation(body.credential)?;
-	let store = Store::by(&app, &user);
+	let store = Store::by(&server, &user);
 	let registered = kagi
 		.finish_carried_registration(&store, &body.ceremony, session_hash(&user)?, &credential)
 		.await
@@ -726,7 +738,7 @@ async fn register_finish(
 	let entry = store
 		.entry()
 		.ok_or_else(|| Error::Internal("the passkey was not recorded".into()))?;
-	let view = app
+	let view = server
 		.auth
 		.users()?
 		.and_then(|users| {
@@ -747,14 +759,20 @@ async fn register_finish(
 }
 
 async fn rename_passkey(
-	State(app): AppState,
+	State(server): ServerState,
 	Extension(user): Extension<User>,
 	Path(name): Path<String>,
 	JsonBody(body): JsonBody<Named>,
 ) -> Result<Json<Value>> {
 	let owner = name_of(&user)?.to_string();
-	let entry = blocking(&app, move |app| {
-		users::rename_passkey(app, &user, &owner, &name, &body.name)
+	let entry = blocking(&server, move |server| {
+		users::rename_passkey(
+			server.tenant_of(&user)?.as_ref(),
+			&user,
+			&owner,
+			&name,
+			&body.name,
+		)
 	})
 	.await?;
 	Ok(Json(json!({ "entry": entry.id })))
@@ -762,17 +780,17 @@ async fn rename_passkey(
 
 /// Removes one's passkey and ends the sessions it opened.
 async fn remove_passkey(
-	State(app): AppState,
+	State(server): ServerState,
 	Extension(user): Extension<User>,
 	Path(name): Path<String>,
 ) -> Result<Json<Value>> {
-	let kagi = app.auth.passkeys()?;
-	let account = own_account(&app, &user)?;
+	let kagi = server.auth.passkeys()?;
+	let account = own_account(&server, &user)?;
 	let id = account
 		.passkey(&name)
 		.map(|passkey| passkey.credential.cred_id().to_vec())
 		.ok_or_else(|| Error::NotFound(format!("passkey {name}")))?;
-	let store = Store::by(&app, &user);
+	let store = Store::by(&server, &user);
 	let removed = kagi
 		.remove(
 			&store,
@@ -788,8 +806,8 @@ async fn remove_passkey(
 		.ok_or_else(|| Error::Internal("the removal was not recorded".into()))?;
 	let opened = passkey_credential(&removed.passkey);
 	let owner = account.name;
-	blocking(&app, move |app| {
-		let sessions = app.auth.sessions()?;
+	blocking(&server, move |server| {
+		let sessions = server.auth.sessions()?;
 		for session in sessions.list(&owner)? {
 			if session.credential == opened {
 				sessions.delete(&session.hash)?;
@@ -821,14 +839,14 @@ fn at(seconds: i64) -> OffsetDateTime {
 }
 
 /// The sessions of `user` that can still be used.
-fn live_sessions(app: &App, user: &User) -> Result<Vec<Session>> {
+fn live_sessions(server: &Server, user: &User) -> Result<Vec<Session>> {
 	let name = name_of(user)?;
-	let users = app.auth.users()?;
+	let users = server.auth.users()?;
 	let Some(account) = users.as_deref().and_then(|users| users.get(name)) else {
 		return Ok(Vec::new());
 	};
 	let now = OffsetDateTime::now_utc().unix_timestamp();
-	Ok(app
+	Ok(server
 		.auth
 		.sessions()?
 		.list(name)?
@@ -838,13 +856,13 @@ fn live_sessions(app: &App, user: &User) -> Result<Vec<Session>> {
 }
 
 async fn sessions(
-	State(app): AppState,
+	State(server): ServerState,
 	Extension(user): Extension<User>,
 ) -> Result<Json<Vec<SessionView>>> {
-	blocking(&app, move |app| {
+	blocking(&server, move |server| {
 		let current = user.session.as_ref().map(|session| session.hash.clone());
 		Ok(Json(
-			live_sessions(app, &user)?
+			live_sessions(server, &user)?
 				.into_iter()
 				.map(|session| SessionView {
 					id: session.hash[..SESSION_ID].to_string(),
@@ -866,19 +884,19 @@ async fn sessions(
 }
 
 async fn end_session(
-	State(app): AppState,
+	State(server): ServerState,
 	Extension(user): Extension<User>,
 	Path(id): Path<String>,
 ) -> Result<Response> {
 	let current = user.session.as_ref().map(|session| session.hash.clone());
-	let ended = blocking(&app, move |app| {
-		let found = live_sessions(app, &user)?
+	let ended = blocking(&server, move |server| {
+		let found = live_sessions(server, &user)?
 			.into_iter()
 			.find(|session| id.len() == SESSION_ID && session.hash.starts_with(&id));
 		let Some(session) = found else {
 			return Err(Error::NotFound(format!("session {id}")));
 		};
-		app.auth.sessions()?.delete(&session.hash)?;
+		server.auth.sessions()?.delete(&session.hash)?;
 		Ok(session.hash)
 	})
 	.await?;

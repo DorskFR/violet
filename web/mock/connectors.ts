@@ -149,8 +149,6 @@ const signsIn = (kind: string) => KINDS.find((k) => k.kind === kind)?.signs_in ?
 const SCHEDULE =
 	/^(every [1-9]\d*[mhd]|daily \d{2}:\d{2}|weekly [a-z]{3} \d{2}:\d{2}|monthly ([1-9]|1\d|2[0-8]) \d{2}:\d{2})$/;
 
-const isAdmin = (me: Me) => me.role === 'admin' && me.scope === 'admin';
-
 /**
  * Three connectors: a bank that runs every morning, a payroll site that waits for a sign-in with
  * a code, and a mailbox with the mails it took.
@@ -158,6 +156,8 @@ const isAdmin = (me: Me) => me.role === 'admin' && me.scope === 'admin';
 export class MockConnectors {
 	private connectors: Connector[] = [];
 	private items: ConnectorItem[] = [];
+	/** Whose library each connector is in; null in a library without users. */
+	private owners = new Map<string, string | null>();
 	private mails: ProcessedMail[] = [];
 	private nextId = 100;
 
@@ -167,11 +167,15 @@ export class MockConnectors {
 
 	reset() {
 		const at = (hours: number) => new Date(this.now() + hours * HOUR).toISOString();
+		this.owners = new Map([
+			['bank', 'alex'],
+			['mf', 'sam'],
+			['home', 'alex'],
+		]);
 		this.connectors = [
 			{
 				name: 'bank',
 				kind: 'sgcb',
-				owner: 'alex',
 				username: 'alex@example.com',
 				password_set: true,
 				schedule: 'daily 07:00',
@@ -198,7 +202,6 @@ export class MockConnectors {
 			{
 				name: 'mf',
 				kind: 'moneyforward',
-				owner: 'sam',
 				username: 'sam@example.com',
 				password_set: true,
 				schedule: 'monthly 26 09:00',
@@ -219,7 +222,6 @@ export class MockConnectors {
 			{
 				name: 'home',
 				kind: 'imap',
-				owner: 'alex',
 				username: 'alex@example.com',
 				password_set: true,
 				schedule: 'every 10m',
@@ -298,22 +300,24 @@ export class MockConnectors {
 		];
 	}
 
+	/** Everything in a library without users; otherwise the connectors of the library of `me`. */
+	private mine(connector: string, me?: Me): boolean {
+		return !me || this.owners.get(connector) === me.name;
+	}
+
 	private find(name: string, me?: Me): Connector {
 		const connector = this.connectors.find((c) => c.name === name);
-		if (!connector || (me && !isAdmin(me) && connector.owner !== me.name)) {
+		if (!connector || !this.mine(connector.name, me)) {
 			throw new MockError(404, `not found: connector ${name}`);
 		}
 		return connector;
 	}
 
-	/** Everything for an admin and for a library without users; otherwise what `me` added. */
 	status(me?: Me): ConnectorsStatus {
-		const all = !me || isAdmin(me);
-		const connectors = this.connectors.filter((c) => all || c.owner === me.name);
-		const names = connectors.map((c) => c.name);
+		const connectors = this.connectors.filter((c) => this.mine(c.name, me));
 		return structuredClone({
 			connectors,
-			items: this.items.filter((i) => all || names.includes(i.connector)),
+			items: this.items.filter((i) => this.mine(i.connector, me)),
 		});
 	}
 
@@ -342,21 +346,13 @@ export class MockConnectors {
 		}
 	}
 
-	/** Whose a connector is: `kept` unless an admin names another user. */
-	private owner(input: ConnectorInput, kept: string | null, me?: Me): string | null {
-		if (!input.owner || input.owner === kept) return kept;
-		if (me && !isAdmin(me)) {
-			throw new MockError(403, 'only an admin chooses the owner of a connector');
-		}
-		return input.owner;
-	}
-
 	/** A mailbox signs in by itself and runs at once; a site waits for a sign-in. */
 	create(input: ConnectorInput, me?: Me): Connector {
 		const name = input.name ?? '';
 		if (!/^[A-Za-z0-9._-]+$/.test(name)) {
 			throw new MockError(400, "the name must be letters, digits, '-', '_' or '.'");
 		}
+		if ('owner' in input) throw new MockError(400, 'body: unknown field `owner`');
 		this.checked(input, input.kind ?? '');
 		if (!input.password) throw new MockError(400, 'enter the password the site signs in with');
 		if (this.connectors.some((c) => c.name === name)) {
@@ -366,7 +362,6 @@ export class MockConnectors {
 		const connector: Connector = {
 			name,
 			kind: input.kind ?? '',
-			owner: this.owner(input, me?.name ?? null, me),
 			username: input.username.trim(),
 			password_set: true,
 			schedule: input.schedule,
@@ -385,6 +380,7 @@ export class MockConnectors {
 			counts: { ingested: 0, skipped: 0, failed: 0 },
 		};
 		this.connectors.push(connector);
+		this.owners.set(name, me?.name ?? null);
 		return structuredClone(connector);
 	}
 
@@ -392,7 +388,6 @@ export class MockConnectors {
 	replace(name: string, input: ConnectorInput, me?: Me): Connector {
 		const connector = this.find(name, me);
 		this.checked(input, connector.kind);
-		const owner = this.owner(input, connector.owner, me);
 		const username = input.username.trim();
 		if (signsIn(connector.kind) && (input.password || username !== connector.username)) {
 			connector.auth = 'needs_login';
@@ -400,7 +395,6 @@ export class MockConnectors {
 			connector.next_run = null;
 		}
 		Object.assign(connector, {
-			owner,
 			username,
 			schedule: input.schedule,
 			utc_offset: input.utc_offset,
@@ -480,8 +474,8 @@ export class MockConnectors {
 		return { name, auth: 'ready', prompt: null };
 	}
 
-	refetch(id: number): ConnectorItem {
-		const at = this.items.findIndex((i) => i.id === id);
+	refetch(id: number, me?: Me): ConnectorItem {
+		const at = this.items.findIndex((i) => i.id === id && this.mine(i.connector, me));
 		const [item] = at < 0 ? [] : this.items.splice(at, 1);
 		if (!item) throw new MockError(404, `not found: connector item ${id}`);
 		const connector = this.connectors.find((c) => c.name === item.connector);
@@ -489,12 +483,9 @@ export class MockConnectors {
 		return item;
 	}
 
-	/** The mails of every mailbox for an admin; otherwise of the mailboxes of `me`. */
 	mail(me?: Me): MailStatus {
-		const names = this.status(me).connectors.map((c) => c.name);
-		const all = !me || isAdmin(me);
 		return structuredClone({
-			processed: this.mails.filter((m) => all || names.includes(m.account)),
+			processed: this.mails.filter((m) => this.mine(m.account, me)),
 		});
 	}
 

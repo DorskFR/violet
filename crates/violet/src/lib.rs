@@ -10,12 +10,15 @@ pub mod extract;
 pub mod http;
 pub mod login;
 pub mod mail;
+pub mod migrate;
 pub mod ops;
 pub mod passkeys;
 pub mod pipeline;
 pub mod scan;
+pub mod server;
 pub mod users;
 pub mod watcher;
 
 pub use app::{App, Models, Reindexed};
 pub use error::{Error, Result};
+pub use server::Server;

@@ -7,8 +7,9 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use lopdf::{Dictionary, Document, Object, Stream, dictionary};
 use serde_json::{Value, json};
+use violet::auth::IMPLICIT_USER;
 use violet::pipeline::{self, Outcome};
-use violet::{App, Models};
+use violet::{App, Models, Server};
 use violet_core::{Action, Entry, Sidecar};
 use violet_model::ModelConfig;
 
@@ -255,24 +256,33 @@ pub fn three_pages() -> Vec<u8> {
 
 pub struct Harness {
 	pub dir: tempfile::TempDir,
+	pub server: Arc<Server>,
 	pub app: Arc<App>,
 }
 
 impl Harness {
 	pub fn new(models: Models) -> Self {
 		let dir = tempfile::tempdir().unwrap();
-		let app = App::open(dir.path().join("root"), models).unwrap();
-		Self { dir, app }
+		let server = Server::open(dir.path().join("root"), models).unwrap();
+		let app = server.tenant(IMPLICIT_USER).unwrap();
+		Self { dir, server, app }
 	}
 
 	pub fn root(&self) -> PathBuf {
 		self.dir.path().join("root")
 	}
 
-	/// The library opened again, as a new process would after this one ended.
+	pub fn as_user(&mut self, name: &str) -> Arc<App> {
+		self.app = self.server.tenant(name).unwrap();
+		self.app.clone()
+	}
+
+	/// The server opened again, as a new process would after this one ended.
 	pub fn reopen(&mut self, models: Models) -> Arc<App> {
-		self.app = App::open_read_only(self.root(), Models::default()).unwrap();
-		self.app = App::open(self.root(), models).unwrap();
+		let user = self.app.user.clone().unwrap();
+		self.server = Server::open_read_only(self.root(), Models::default()).unwrap();
+		self.server = Server::open(self.root(), models).unwrap();
+		self.app = self.server.tenant(&user).unwrap();
 		self.app.clone()
 	}
 

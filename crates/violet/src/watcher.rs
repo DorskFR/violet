@@ -261,6 +261,11 @@ fn finish(app: &App, job: &Job, result: &Result<Outcome>) -> Result<()> {
 
 /// Claims the oldest pending job and runs it to the end. `None` when the queue is empty.
 pub async fn run_next(app: &Arc<App>) -> Result<Option<(Job, Result<Outcome>)>> {
+	let _turn = app
+		.jobs
+		.acquire()
+		.await
+		.map_err(|error| Error::Internal(error.to_string()))?;
 	let Some(job) = blocking(app, claim).await? else {
 		return Ok(None);
 	};
