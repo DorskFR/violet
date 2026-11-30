@@ -9,6 +9,7 @@ import {
 	pageSrcset,
 	pageUrl,
 	rememberCsrf,
+	scanPageUrl,
 	searchQuery,
 } from './api';
 
@@ -182,6 +183,30 @@ describe('api', () => {
 		await api.undo('e1');
 		expect(fetch.mock.calls[0]?.[0]).toBe('/api/activity/e1/undo');
 		expect(fetch.mock.calls[0]?.[1]?.method).toBe('POST');
+	});
+
+	it('asks for scanner options and scans a page as JSON', async () => {
+		const options = mockFetch(
+			json({ resolutions: [300], resolution: 300, modes: [], sources: [] }),
+		);
+		await api.scannerOptions('scan.lan:6566', 'pixma:04A9 1912');
+		expect(options.mock.calls[0]?.[0]).toBe(
+			'/api/scanners/options?host=scan.lan%3A6566&device=pixma%3A04A9+1912',
+		);
+		const page = mockFetch(json({ id: 's/1', pages: [] }));
+		await api.scanPage('s/1', { host: 'scan.lan:6566', device: 'd', mode: 'gray' });
+		expect(page.mock.calls[0]?.[0]).toBe('/api/scans/s%2F1/pages');
+		expect(page.mock.calls[0]?.[1]?.method).toBe('POST');
+		expect(JSON.parse(String(page.mock.calls[0]?.[1]?.body))).toEqual({
+			host: 'scan.lan:6566',
+			device: 'd',
+			mode: 'gray',
+		});
+		const hosts = mockFetch(json({ hosts: ['a:6566'] }));
+		await api.saveScannerHosts(['a']);
+		expect(hosts.mock.calls[0]?.[1]?.method).toBe('PUT');
+		expect(JSON.parse(String(hosts.mock.calls[0]?.[1]?.body))).toEqual({ hosts: ['a'] });
+		expect(scanPageUrl('s/1', 3)).toBe('/api/scans/s%2F1/pages/3');
 	});
 
 	it('lists the processed mails and forgets one', async () => {

@@ -13,6 +13,8 @@ pub enum Error {
 	Forbidden(String),
 	/// Too many attempts; the seconds to wait.
 	TooMany(u64),
+	/// A device the server talks to, such as a scanner, failed or did not answer.
+	Unavailable(String),
 	Internal(String),
 }
 
@@ -31,6 +33,7 @@ impl fmt::Display for Error {
 			| Self::Conflict(message)
 			| Self::Unauthorized(message)
 			| Self::Forbidden(message)
+			| Self::Unavailable(message)
 			| Self::Internal(message) => f.write_str(message),
 		}
 	}
