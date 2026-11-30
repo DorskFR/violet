@@ -1,12 +1,14 @@
 # Scanning
 
-violet scans straight from SANE network daemons (`saned`) into `inbox/`: no other app sits in
-between. Plug the scanner into any machine that runs `saned` (a Linux box, a Mac), and the Scan
-page lists it. Pages are collected in a scan session, Finish puts them in the inbox as one PDF,
-and that PDF is read, split and filed like an upload, with the person who scanned as uploader.
+violet scans straight from SANE network daemons (`saned`) into the inbox of the person who
+scans: no other app sits in between. Plug the scanner into any machine that runs `saned` (a
+Linux box, a Mac), and the Scan page lists it. Pages are collected in a scan session, which only
+its creator sees; Finish puts them in their inbox (`users/<name>/inbox/`) as one PDF, and that
+PDF is read, split and filed in their library like an upload, with them as uploader.
 
-An admin lists the machines in Settings, Scanners (`host[:port]`, one per line, port 6566 when
-left out); the list is kept in `.scanners.json` at the library root. violet connects to those
+The scanners are shared: an admin lists the machines in Settings, Scanners (`host[:port]`, one
+per line, port 6566 when left out), for every user; the list is kept in `.scanners.json` at the
+root, next to the users file. violet connects to those
 machines only. Each time the Scan page opens it asks all of them at once and waits two seconds
 for a connection and a few more for the device list, so a laptop that sleeps shows up as
 unreachable instead of holding the page.

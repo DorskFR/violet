@@ -414,6 +414,11 @@ pub struct Connectors {
 	kinds: Kinds,
 	slots: Mutex<Vec<Arc<Slot>>>,
 	looping: AtomicBool,
+	tasks: Mutex<Vec<tokio::task::AbortHandle>>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+	mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -427,7 +432,6 @@ pub struct Counts {
 pub struct ConnectorView {
 	pub name: String,
 	pub kind: String,
-	pub owner: Option<String>,
 	pub username: String,
 	pub password_set: bool,
 	pub schedule: String,
@@ -474,40 +478,6 @@ fn missing(name: &str) -> Error {
 	Error::NotFound(format!("connector {name}"))
 }
 
-/// Admins see every connector, anyone else their own.
-fn visible(user: &User, config: &ConnectorConfig) -> bool {
-	user.is_admin() || (user.name.is_some() && user.name == config.owner)
-}
-
-/// Who a connector is for: `kept` unless the request asks for someone else, which only an
-/// admin may, and only for a user there is.
-fn owner(
-	app: &App,
-	asked: Option<&str>,
-	user: &User,
-	kept: Option<String>,
-) -> Result<Option<String>> {
-	let Some(asked) = asked.map(str::trim).filter(|asked| !asked.is_empty()) else {
-		return Ok(kept);
-	};
-	if kept.as_deref() == Some(asked) {
-		return Ok(kept);
-	}
-	if !user.is_admin() {
-		return Err(Error::Forbidden(
-			"only an admin chooses the owner of a connector".into(),
-		));
-	}
-	let known = app
-		.auth
-		.users()?
-		.is_some_and(|users| users.get(asked).is_some());
-	if !known {
-		return Err(Error::Invalid(format!("there is no user named {asked}")));
-	}
-	Ok(Some(asked.to_string()))
-}
-
 impl Connectors {
 	/// Opens the connectors kept at `store`. None runs before [`spawn`].
 	pub fn open(kinds: Kinds, store: &Path) -> anyhow::Result<Arc<Self>> {
@@ -528,6 +498,7 @@ impl Connectors {
 			kinds,
 			slots: Mutex::new(slots),
 			looping: AtomicBool::new(false),
+			tasks: Mutex::default(),
 		}))
 	}
 
@@ -545,13 +516,18 @@ impl Connectors {
 		Ok((config, slot))
 	}
 
-	/// Refuses a connector `user` may not see as one that is not there.
-	pub fn authorize(&self, name: &str, user: &User) -> Result<()> {
-		let (config, _) = self.known(name)?;
-		if visible(user, &config) {
-			Ok(())
-		} else {
-			Err(missing(name))
+	pub fn authorize(&self, name: &str) -> Result<()> {
+		self.known(name).map(drop)
+	}
+
+	fn track(&self, task: &JoinHandle<()>) {
+		lock(&self.tasks).push(task.abort_handle());
+	}
+
+	pub fn pause(&self) {
+		self.looping.store(false, Ordering::SeqCst);
+		for task in lock(&self.tasks).drain(..) {
+			task.abort();
 		}
 	}
 
@@ -565,12 +541,12 @@ impl Connectors {
 			.map_err(|error| Error::Invalid(format!("{error:#}")))
 	}
 
-	/// The connectors of one kind that `user` sees, by name.
-	pub fn names_of(&self, kind: &str, user: &User) -> Vec<String> {
+	/// The connectors of one kind, by name.
+	pub fn names_of(&self, kind: &str) -> Vec<String> {
 		self.slots()
 			.iter()
 			.filter_map(|slot| slot.config())
-			.filter(|config| config.kind == kind && visible(user, config))
+			.filter(|config| config.kind == kind)
 			.map(|config| config.name.clone())
 			.collect()
 	}
@@ -589,8 +565,7 @@ impl Connectors {
 	/// that holds records from before it was a connector, as a mail account of the retired
 	/// config file does, is for an admin to take.
 	fn add(&self, app: &App, input: ConnectorInput, user: &User) -> Result<(Arc<Slot>, bool)> {
-		let owner = owner(app, input.owner.as_deref(), user, user.name.clone())?;
-		let config = input.added(owner).map_err(Error::Invalid)?;
+		let config = input.added(user.name.clone()).map_err(Error::Invalid)?;
 		self.checked(&config)?;
 		let mut slots = self.slots();
 		match self.store.removed_by(&config.name)? {
@@ -630,18 +605,13 @@ impl Connectors {
 	}
 
 	/// Replaces what a connector is. A new username or password drops what it saved to sign
-	/// in, so it needs a login again. An admin may give it to another user, who then sees what
-	/// it handled.
-	pub fn replace(&self, app: &App, name: &str, input: ConnectorInput, user: &User) -> Result<()> {
+	/// in, so it needs a login again.
+	pub fn replace(&self, name: &str, input: ConnectorInput) -> Result<()> {
 		let slot = self.slot(name).ok_or_else(|| missing(name))?;
 		{
 			let mut current = slot.current();
-			let old = current
-				.clone()
-				.filter(|config| visible(user, config))
-				.ok_or_else(|| missing(name))?;
-			let owner = owner(app, input.owner.as_deref(), user, old.owner.clone())?;
-			let new = input.replacing(&old, owner).map_err(Error::Invalid)?;
+			let old = current.clone().ok_or_else(|| missing(name))?;
+			let new = input.replacing(&old).map_err(Error::Invalid)?;
 			self.checked(&new)?;
 			let sign_out = !new.signs_in_like(&old) && self.kinds.runner(&new.kind).is_none();
 			if !self.store.update(&new.definition(), sign_out)? {
@@ -662,7 +632,7 @@ impl Connectors {
 	/// Drops a connector with what it signs in with and what it saved. The remote documents it
 	/// handled stay known, so its owner adding it again under its name does not fetch them
 	/// again.
-	pub fn remove(&self, name: &str, user: &User) -> Result<()> {
+	pub fn remove(&self, name: &str) -> Result<()> {
 		let slot = {
 			let mut slots = self.slots();
 			let at = slots
@@ -671,7 +641,7 @@ impl Connectors {
 				.ok_or_else(|| missing(name))?;
 			let slot = slots[at].clone();
 			let mut current = slot.current();
-			if !current.as_ref().is_some_and(|config| visible(user, config)) {
+			if current.is_none() {
 				return Err(missing(name));
 			}
 			self.store.remove(name)?;
@@ -826,7 +796,11 @@ pub fn spawn(app: &Arc<App>, connectors: &Arc<Connectors>) -> Vec<JoinHandle<()>
 	};
 	slots
 		.into_iter()
-		.map(|slot| tokio::spawn(run_loop(app.clone(), connectors.clone(), slot)))
+		.map(|slot| {
+			let task = tokio::spawn(run_loop(app.clone(), connectors.clone(), slot));
+			connectors.track(&task);
+			task
+		})
 		.collect()
 }
 
@@ -1160,8 +1134,7 @@ pub async fn submit_code(connectors: &Connectors, name: &str, code: &str) -> Res
 	}
 }
 
-/// Adds the connector `user` describes, theirs unless an admin names another owner, and starts
-/// running it.
+/// Adds the connector `user` describes to their library and starts running it.
 pub async fn create(
 	app: &Arc<App>,
 	connectors: &Arc<Connectors>,
@@ -1173,7 +1146,8 @@ pub async fn create(
 		blocking(app, move |app| connectors.add(app, input, &user)).await?
 	};
 	if looping {
-		tokio::spawn(run_loop(app.clone(), connectors.clone(), slot.clone()));
+		let task = tokio::spawn(run_loop(app.clone(), connectors.clone(), slot.clone()));
+		connectors.track(&task);
 	}
 	let name = slot.name.clone();
 	let connectors = connectors.clone();
@@ -1222,7 +1196,6 @@ fn connector_view(
 	Ok(ConnectorView {
 		name: name.clone(),
 		kind: config.kind.clone(),
-		owner: config.owner.clone(),
 		username: config.username.clone(),
 		password_set: true,
 		schedule: config.schedule.to_string(),
@@ -1256,29 +1229,19 @@ pub fn one(app: &App, connectors: &Connectors, name: &str) -> Result<ConnectorVi
 	)
 }
 
-/// The connectors `user` sees, their schedules and last runs, and the newest remote documents
-/// they handled.
-pub fn view(app: &App, connectors: &Connectors, user: &User) -> Result<ConnectorsView> {
+/// The connectors of the library, their schedules and last runs, and the newest remote
+/// documents they handled.
+pub fn view(app: &App, connectors: &Connectors) -> Result<ConnectorsView> {
 	let slots = connectors.slots().clone();
 	let index = app.index();
 	let now = OffsetDateTime::now_utc();
 	let mut views = Vec::new();
 	for slot in &slots {
-		if let Some(config) = slot.config().filter(|config| visible(user, config)) {
+		if let Some(config) = slot.config() {
 			views.push(connector_view(connectors, &index, &config, slot, now)?);
 		}
 	}
-	let items = if user.is_admin() {
-		index.connector_items(None, ITEMS_SHOWN)?
-	} else {
-		let mut items = Vec::new();
-		for connector in &views {
-			items.extend(index.connector_items(Some(&connector.name), ITEMS_SHOWN)?);
-		}
-		items.sort_by_key(|item| std::cmp::Reverse((item.fetched_at, item.id)));
-		items.truncate(ITEMS_SHOWN);
-		items
-	};
+	let items = index.connector_items(None, ITEMS_SHOWN)?;
 	Ok(ConnectorsView {
 		connectors: views,
 		items,
@@ -1287,14 +1250,8 @@ pub fn view(app: &App, connectors: &Connectors, user: &User) -> Result<Connector
 
 /// Forgets a handled remote document and runs its connector, which fetches it again if the
 /// site still lists it.
-pub fn refetch(app: &App, connectors: &Connectors, id: i64, user: &User) -> Result<ConnectorItem> {
+pub fn refetch(app: &App, connectors: &Connectors, id: i64) -> Result<ConnectorItem> {
 	let gone = || Error::NotFound(format!("connector item {id}"));
-	let item = app.index().connector_item(id)?.ok_or_else(gone)?;
-	if !user.is_admin() {
-		connectors
-			.authorize(&item.connector, user)
-			.map_err(|_| gone())?;
-	}
 	let item = app.index().connector_forget(id)?.ok_or_else(gone)?;
 	connectors.wake(&item.connector);
 	Ok(item)
@@ -1372,8 +1329,7 @@ mod tests {
 	#[tokio::test]
 	async fn an_edit_or_a_removal_ends_the_login_that_waits_for_a_code() {
 		let dir = tempfile::tempdir().unwrap();
-		let (app, connectors) = asking(dir.path());
-		let admin = User::implicit();
+		let (_app, connectors) = asking(dir.path());
 		let edit = || {
 			serde_json::from_value(serde_json::json!({
 				"username": "u", "schedule": "every 2d",
@@ -1382,7 +1338,7 @@ mod tests {
 		};
 		login(&connectors, "a").await.unwrap();
 		let before = connectors.known("a").unwrap().0;
-		connectors.replace(&app, "a", edit(), &admin).unwrap();
+		connectors.replace("a", edit()).unwrap();
 		assert!(matches!(
 			submit_code(&connectors, "a", "123456").await,
 			Err(Error::Conflict(_))
@@ -1395,16 +1351,13 @@ mod tests {
 		assert!(connectors.store.run("a").unwrap().needs_login);
 
 		login(&connectors, "a").await.unwrap();
-		connectors.remove("a", &admin).unwrap();
+		connectors.remove("a").unwrap();
 		assert!(slot.live().pending.is_none() && slot.config().is_none());
 		assert!(matches!(
 			submit_code(&connectors, "a", "123456").await,
 			Err(Error::NotFound(_))
 		));
-		assert!(matches!(
-			connectors.remove("a", &admin),
-			Err(Error::NotFound(_))
-		));
+		assert!(matches!(connectors.remove("a"), Err(Error::NotFound(_))));
 	}
 
 	#[test]

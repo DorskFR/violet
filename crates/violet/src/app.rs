@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -12,6 +12,7 @@ use crate::{Error, Result};
 
 const PAGE_CACHE_BYTES: usize = 64 * 1024 * 1024;
 const CONCURRENT_RENDERS: usize = 2;
+const CONCURRENT_JOBS: usize = 1;
 const MODEL_STATUS_TTL: Duration = Duration::from_secs(15);
 pub const DEFAULT_JOB_DEADLINE: Duration = Duration::from_secs(4 * 60 * 60);
 
@@ -39,74 +40,149 @@ pub struct ModelStatus {
 	pub text: bool,
 }
 
-/// One open library, shared by the worker, the HTTP handlers and the CLI. The index is
-/// behind a mutex that every change to the library holds from start to end, so changes are
-/// serialised; never hold it across an await.
-pub struct App {
-	pub library: Library,
-	index: Mutex<Index>,
-	pub vision: Option<Client>,
-	pub text: Option<Client>,
+#[derive(Clone)]
+pub struct Shared {
+	pub vision: Option<Arc<Client>>,
+	pub text: Option<Arc<Client>>,
 	pub job_deadline: Duration,
-	pub pages: PageCache,
-	pub renders: Semaphore,
-	pub wake_worker: Notify,
-	pub wake_watcher: Notify,
-	model_status: Mutex<Option<(Instant, ModelStatus)>>,
-	lock: Option<std::fs::File>,
-	connectors: OnceLock<Arc<crate::connectors::Connectors>>,
-	pub auth: crate::auth::Auth,
-	pub scans: crate::scan::Scans,
+	pub pages: Arc<PageCache>,
+	pub renders: Arc<Semaphore>,
+	/// Held by a job while it runs, so that the libraries of all users share the model.
+	pub jobs: Arc<Semaphore>,
+	pub auth: Arc<crate::auth::Auth>,
+	pub scans: Arc<crate::scan::Scans>,
+	model_status: Arc<Mutex<Option<(Instant, ModelStatus)>>>,
 }
 
-impl App {
-	/// Opens the library to change it: takes its lock for as long as the app lives, refused
-	/// while another process holds it, and rolls back a change a dead process left unfinished.
-	/// An index that did not exist is rebuilt from the sidecars.
-	pub fn open(root: impl Into<PathBuf>, models: Models) -> Result<Arc<Self>> {
-		let library = Library::open(root)?;
-		let lock = library.lock().map_err(|error| match error {
-			violet_core::Error::Locked(root) => Error::Conflict(format!(
-				"the library at {root} is in use by another violet process; stop it or make \
-				 the change through its web UI"
-			)),
-			other => other.into(),
-		})?;
-		let app = Self::start(library, models, Some(lock))?;
-		if let Err(error) = crate::ops::recover(&app) {
-			tracing::error!(%error, "a change that did not finish could not be rolled back");
-		}
-		Ok(app)
-	}
-
-	/// Opens the library only to read it, without the lock.
-	pub fn open_read_only(root: impl Into<PathBuf>, models: Models) -> Result<Arc<Self>> {
-		Self::start(Library::open(root)?, models, None)
-	}
-
-	fn start(library: Library, models: Models, lock: Option<std::fs::File>) -> Result<Arc<Self>> {
-		let fresh = !library.index_path().exists();
-		let index = Index::open(&library.index_path())?;
-		let client = |config: Option<ModelConfig>| config.map(Client::new).transpose();
-		let auth = crate::auth::Auth::new(library.root());
-		let app = Arc::new(Self {
-			library,
-			index: Mutex::new(index),
+impl Shared {
+	pub fn new(root: &Path, models: Models) -> Result<Self> {
+		let client = |config: Option<ModelConfig>| {
+			config
+				.map(|config| Client::new(config).map(Arc::new))
+				.transpose()
+		};
+		Ok(Self {
 			vision: client(models.vision)?,
 			text: client(models.text)?,
 			job_deadline: models.job_deadline.unwrap_or(DEFAULT_JOB_DEADLINE),
-			pages: PageCache::new(PAGE_CACHE_BYTES),
-			renders: Semaphore::new(CONCURRENT_RENDERS),
+			pages: Arc::new(PageCache::new(PAGE_CACHE_BYTES)),
+			renders: Arc::new(Semaphore::new(CONCURRENT_RENDERS)),
+			jobs: Arc::new(Semaphore::new(CONCURRENT_JOBS)),
+			auth: Arc::new(crate::auth::Auth::new(root)),
+			scans: Arc::default(),
+			model_status: Arc::default(),
+		})
+	}
+
+	pub async fn model_status(&self) -> ModelStatus {
+		let cached = *lock(&self.model_status);
+		if let Some((at, status)) = cached
+			&& at.elapsed() < MODEL_STATUS_TTL
+		{
+			return status;
+		}
+		let ready = async |client: Option<&Client>| match client {
+			Some(client) => client.ready().await,
+			None => false,
+		};
+		let (vision, text) =
+			tokio::join!(ready(self.vision.as_deref()), ready(self.text.as_deref()));
+		let status = ModelStatus {
+			vision,
+			text: if self.text.is_some() { text } else { vision },
+		};
+		*lock(&self.model_status) = Some((Instant::now(), status));
+		status
+	}
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+	mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// One user's library on a server, or a library opened on its own, shared by its worker, the
+/// HTTP handlers and the CLI. The index is behind a mutex that every change to the library
+/// holds from start to end, so changes are serialised; never hold it across an await.
+pub struct App {
+	pub user: Option<String>,
+	pub library: Library,
+	index: Mutex<Index>,
+	pub vision: Option<Arc<Client>>,
+	pub text: Option<Arc<Client>>,
+	pub job_deadline: Duration,
+	pub pages: Arc<PageCache>,
+	pub renders: Arc<Semaphore>,
+	pub jobs: Arc<Semaphore>,
+	pub wake_worker: Notify,
+	pub wake_watcher: Notify,
+	shared: Shared,
+	locked: bool,
+	_lock: Option<std::fs::File>,
+	connectors: OnceLock<Arc<crate::connectors::Connectors>>,
+	pub auth: Arc<crate::auth::Auth>,
+	pub scans: Arc<crate::scan::Scans>,
+}
+
+impl App {
+	/// A library on its own, with the settings at its root: takes its lock for as long as the
+	/// app lives, refused while another process holds it, and rolls back a change a dead
+	/// process left unfinished. An index that did not exist is rebuilt from the sidecars.
+	pub fn open(root: impl Into<PathBuf>, models: Models) -> Result<Arc<Self>> {
+		let library = Library::open(root)?;
+		let lock = lock_root(library.root())?;
+		let shared = Shared::new(library.root(), models)?;
+		Self::start(None, library, shared, true, Some(lock))
+	}
+
+	pub fn open_read_only(root: impl Into<PathBuf>, models: Models) -> Result<Arc<Self>> {
+		let library = Library::open(root)?;
+		let shared = Shared::new(library.root(), models)?;
+		Self::start(None, library, shared, false, None)
+	}
+
+	pub fn tenant(user: &str, root: PathBuf, shared: Shared, locked: bool) -> Result<Arc<Self>> {
+		Self::start(
+			Some(user.to_string()),
+			Library::open(root)?,
+			shared,
+			locked,
+			None,
+		)
+	}
+
+	fn start(
+		user: Option<String>,
+		library: Library,
+		shared: Shared,
+		locked: bool,
+		lock: Option<std::fs::File>,
+	) -> Result<Arc<Self>> {
+		let fresh = !library.index_path().exists();
+		let index = Index::open(&library.index_path())?;
+		let app = Arc::new(Self {
+			user,
+			library,
+			index: Mutex::new(index),
+			vision: shared.vision.clone(),
+			text: shared.text.clone(),
+			job_deadline: shared.job_deadline,
+			pages: shared.pages.clone(),
+			renders: shared.renders.clone(),
+			jobs: shared.jobs.clone(),
 			wake_worker: Notify::new(),
 			wake_watcher: Notify::new(),
-			model_status: Mutex::new(None),
-			lock,
+			auth: shared.auth.clone(),
+			scans: shared.scans.clone(),
+			shared,
+			locked,
+			_lock: lock,
 			connectors: OnceLock::new(),
-			auth,
-			scans: crate::scan::Scans::default(),
 		});
 		if fresh {
 			app.reindex()?;
+		}
+		if locked && let Err(error) = crate::ops::recover(&app) {
+			tracing::error!(%error, "a change that did not finish could not be rolled back");
 		}
 		Ok(app)
 	}
@@ -124,11 +200,11 @@ impl App {
 	}
 
 	pub fn index(&self) -> MutexGuard<'_, Index> {
-		self.index.lock().unwrap_or_else(PoisonError::into_inner)
+		lock(&self.index)
 	}
 
 	pub fn holds_lock(&self) -> bool {
-		self.lock.is_some()
+		self.locked
 	}
 
 	pub fn journal(&self) -> Journal {
@@ -137,7 +213,7 @@ impl App {
 
 	/// The client that analyses documents.
 	pub fn analyst(&self) -> Option<&Client> {
-		self.text.as_ref().or(self.vision.as_ref())
+		self.text.as_deref().or(self.vision.as_deref())
 	}
 
 	/// Rebuilds the index from the sidecars. Changes no file; what does not add up in the
@@ -156,30 +232,18 @@ impl App {
 
 	/// Whether the endpoints answer, asked at most every few seconds.
 	pub async fn model_status(&self) -> ModelStatus {
-		let cached = *self.status_cache();
-		if let Some((at, status)) = cached
-			&& at.elapsed() < MODEL_STATUS_TTL
-		{
-			return status;
-		}
-		let ready = async |client: Option<&Client>| match client {
-			Some(client) => client.ready().await,
-			None => false,
-		};
-		let (vision, text) = tokio::join!(ready(self.vision.as_ref()), ready(self.text.as_ref()));
-		let status = ModelStatus {
-			vision,
-			text: if self.text.is_some() { text } else { vision },
-		};
-		*self.status_cache() = Some((Instant::now(), status));
-		status
+		self.shared.model_status().await
 	}
+}
 
-	fn status_cache(&self) -> MutexGuard<'_, Option<(Instant, ModelStatus)>> {
-		self.model_status
-			.lock()
-			.unwrap_or_else(PoisonError::into_inner)
-	}
+pub fn lock_root(root: &Path) -> Result<std::fs::File> {
+	violet_core::library::lock(root).map_err(|error| match error {
+		violet_core::Error::Locked(root) => Error::Conflict(format!(
+			"the library at {root} is in use by another violet process; stop it or make \
+			 the change through its web UI"
+		)),
+		other => other.into(),
+	})
 }
 
 /// Runs a synchronous piece of library work off the async threads.

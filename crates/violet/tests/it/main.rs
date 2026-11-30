@@ -7,6 +7,7 @@ mod integrity;
 mod layers;
 mod mail;
 mod mail_server;
+mod migration;
 mod ops;
 mod passkeys;
 mod pipeline;

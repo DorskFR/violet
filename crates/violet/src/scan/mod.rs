@@ -74,7 +74,7 @@ struct HostsFile {
 }
 
 fn hosts_path(app: &App) -> PathBuf {
-	app.library.root().join(HOSTS_FILE)
+	app.auth.root().join(HOSTS_FILE)
 }
 
 pub fn hosts(app: &App) -> Result<Vec<Host>> {
@@ -995,6 +995,14 @@ fn deliver(app: &App, user: &User, pdf: &[u8]) -> Result<PathBuf> {
 }
 
 pub async fn finish(app: &Arc<App>, user: &User, id: Uuid) -> Result<Finished> {
+	let owner = user.name.as_deref().unwrap_or(crate::auth::IMPLICIT_USER);
+	if app
+		.user
+		.as_deref()
+		.is_some_and(|library| !library.eq_ignore_ascii_case(owner))
+	{
+		return Err(missing());
+	}
 	let (pages, busy) = app.scans.take(id, user)?;
 	let pages = Arc::new(pages);
 	let held = pages.clone();

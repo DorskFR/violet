@@ -5,7 +5,7 @@ use std::process::Command;
 use uuid::Uuid;
 use violet::app::ModelStatus;
 use violet::ops::{self, Patch};
-use violet::{App, Error, Models};
+use violet::{Error, Models, Server};
 use violet_core::{Pending, Query, Sidecar, Step};
 
 use crate::common::{Harness, text_pdf, three_pages};
@@ -258,7 +258,7 @@ fn cli(harness: &Harness, args: &[&str]) -> std::process::Output {
 #[tokio::test]
 async fn only_one_process_changes_a_library_at_a_time() {
 	let (harness, first, _) = two_documents().await;
-	let message = match App::open(harness.root(), Models::default()) {
+	let message = match Server::open(harness.root(), Models::default()) {
 		Err(Error::Conflict(message)) => message,
 		Err(other) => panic!("{other}"),
 		Ok(_) => panic!("opened twice"),
@@ -267,7 +267,7 @@ async fn only_one_process_changes_a_library_at_a_time() {
 		message.contains("in use by another violet process"),
 		"{message}"
 	);
-	assert!(App::open_read_only(harness.root(), Models::default()).is_ok());
+	assert!(Server::open_read_only(harness.root(), Models::default()).is_ok());
 
 	let entry = harness.last_entry().id.to_string();
 	let refused = cli(&harness, &["undo", &entry]);
@@ -285,6 +285,7 @@ async fn only_one_process_changes_a_library_at_a_time() {
 	assert!(status.status.success(), "{status:?}");
 
 	let root = harness.root();
+	drop(harness.server);
 	drop(harness.app);
 	let undone = Command::new(env!("CARGO_BIN_EXE_violet"))
 		.env_clear()

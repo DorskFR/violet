@@ -212,8 +212,7 @@ async fn filed(harness: &Harness, name: &str) -> Sidecar {
 
 fn view(harness: &Harness) -> Value {
 	let connectors = harness.app.connectors().unwrap();
-	serde_json::to_value(connectors::view(&harness.app, connectors, &User::implicit()).unwrap())
-		.unwrap()
+	serde_json::to_value(connectors::view(&harness.app, connectors).unwrap()).unwrap()
 }
 
 #[tokio::test]
@@ -493,7 +492,7 @@ async fn call(
 		None => request.body(Body::empty()),
 	}
 	.unwrap();
-	let response = violet::http::router(harness.app.clone())
+	let response = violet::http::router(harness.server.clone())
 		.oneshot(request)
 		.await
 		.unwrap();
@@ -531,7 +530,7 @@ async fn the_api_shows_connectors_signs_in_runs_and_refetches() {
 	let shown = &body["connectors"][0];
 	assert_eq!(shown["name"], "pay");
 	assert_eq!(shown["kind"], "payroll");
-	assert_eq!(shown["owner"], "sam");
+	assert!(shown.get("owner").is_none(), "{shown}");
 	assert_eq!(shown["username"], USERNAME);
 	assert_eq!(shown["password_set"], true);
 	assert_eq!(shown["schedule"], "weekly mon 06:30");
@@ -1004,8 +1003,21 @@ async fn a_connector_runs_from_when_it_is_added_until_it_is_removed() {
 	assert_eq!(site.fetched().len(), 2, "a removed connector runs no more");
 }
 
+fn connectors_of(api: &Api, site: &Arc<Site>, users: &[&str]) -> Vec<Arc<Connectors>> {
+	users
+		.iter()
+		.map(|user| {
+			let library = api.library(user);
+			let connectors =
+				Connectors::open(site.kinds(), &library.library.connectors_path()).unwrap();
+			assert!(library.set_connectors(connectors.clone()).is_ok());
+			connectors
+		})
+		.collect()
+}
+
 #[tokio::test]
-async fn members_see_and_manage_only_the_connectors_they_added() {
+async fn each_user_sees_and_manages_only_the_connectors_of_their_library() {
 	let home = household(None).await;
 	let api: &Api = &home.api;
 	api.add_user("kim", Role::Member);
@@ -1015,8 +1027,8 @@ async fn members_see_and_manage_only_the_connectors_they_added() {
 	let site = Arc::new(Site::default());
 	let payslip = text_pdf(&["Payslip October"]);
 	site.add("2026-10", "October payslip", &payslip);
-	let connectors = open(&api.harness, site.kinds());
-	assert!(api.harness.app.set_connectors(connectors.clone()).is_ok());
+	let all = connectors_of(api, &site, &["alex", "sam", "kim"]);
+	let (for_alex, for_sam) = (all[0].clone(), all[1].clone());
 
 	let call = async |method: &str, uri: &str, body: Value, who: As<'_>| {
 		let answer = api.call(method, uri, body, who).await;
@@ -1046,26 +1058,30 @@ async fn members_see_and_manage_only_the_connectors_they_added() {
 	}
 	let (status, _) = call("POST", "/api/connectors", bank.clone(), reader).await;
 	assert_eq!(status, StatusCode::FORBIDDEN);
+	let mut for_someone = bank.clone();
+	for_someone["owner"] = json!("sam");
+	let (status, _) = call("POST", "/api/connectors", for_someone, alex).await;
+	assert_eq!(status, StatusCode::BAD_REQUEST);
 
 	let (status, added) = call("POST", "/api/connectors", pay("every 6h"), sam).await;
 	assert_eq!(status, StatusCode::CREATED, "{added}");
-	assert_eq!(added["owner"], "sam");
 	let (status, added) = call("POST", "/api/connectors", bank.clone(), alex).await;
+	assert_eq!(status, StatusCode::CREATED, "{added}");
+	let (status, added) = call("POST", "/api/connectors", bank.clone(), kim).await;
 	assert_eq!(
-		(status, &added["owner"]),
-		(StatusCode::CREATED, &json!("alex"))
+		status,
+		StatusCode::CREATED,
+		"names are per library: {added}"
 	);
-	let (status, _) = call("POST", "/api/connectors", bank.clone(), kim).await;
-	assert_eq!(status, StatusCode::CONFLICT);
 
-	assert_eq!(names(alex).await.0, ["pay", "bank"]);
+	assert_eq!(names(alex).await.0, ["bank"]);
 	assert_eq!(names(sam).await.0, ["pay"]);
-	assert!(names(kim).await.0.is_empty());
+	assert_eq!(names(kim).await.0, ["bank"]);
 
 	let mut edit = pay("daily 07:00");
 	edit.as_object_mut().unwrap().remove("name");
 	edit["password"] = Value::Null;
-	for (who, name) in [(kim, "pay"), (kim, "bank"), (sam, "bank")] {
+	for (who, name) in [(alex, "pay"), (sam, "bank")] {
 		for (method, path, body) in [
 			("PUT", "", edit.clone()),
 			("DELETE", "", Value::Null),
@@ -1080,15 +1096,15 @@ async fn members_see_and_manage_only_the_connectors_they_added() {
 		}
 	}
 	assert_eq!(site.codes_sent(), 0);
-	assert_eq!(store(&api.harness).definitions().unwrap().len(), 2);
-	assert_eq!(
-		store(&api.harness)
-			.definition("pay")
+	let stored = |user: &str| {
+		ConnectorStore::open(&api.library(user).library.connectors_path())
 			.unwrap()
+			.definitions()
 			.unwrap()
-			.schedule,
-		"every 6h"
-	);
+	};
+	assert_eq!(stored("sam").len(), 1);
+	assert_eq!(stored("sam")[0].schedule, "every 6h");
+	assert_eq!(stored("alex").len(), 1);
 
 	for (who, name) in [(sam, "pay"), (alex, "bank")] {
 		let login = format!("/api/connectors/{name}/login");
@@ -1098,15 +1114,26 @@ async fn members_see_and_manage_only_the_connectors_they_added() {
 			call("POST", &format!("{login}/code"), json!({"code": CODE}), who).await;
 		assert_eq!((status, &body["auth"]), (StatusCode::OK, &json!("ready")));
 	}
-	connectors::run(&api.harness.app, &connectors, "bank")
+	connectors::run(&api.library("alex"), &for_alex, "bank")
 		.await
 		.unwrap();
 	let uploader = |app: &violet::App| app.index().uploader(&hash::sha256(&payslip)).unwrap();
-	assert_eq!(uploader(&api.harness.app).as_deref(), Some("alex"));
+	assert_eq!(uploader(&api.library("alex")).as_deref(), Some("alex"));
+	assert_eq!(uploader(&api.library("sam")), None);
+	assert_eq!(
+		crate::common::names(&api.library("alex").library.inbox()).len(),
+		1
+	);
+	assert!(crate::common::names(&api.library("sam").library.inbox()).is_empty());
 	assert_eq!(names(alex).await.1, 1);
 	assert_eq!(names(sam).await.1, 0);
 	assert_eq!(names(kim).await.1, 0);
-	let item = store_item(&api.harness);
+	let item = api
+		.library("alex")
+		.index()
+		.connector_items(Some("bank"), 1)
+		.unwrap()[0]
+		.id;
 	let refetch = format!("/api/connectors/items/{item}/refetch");
 	for who in [sam, kim] {
 		let (status, _) = call("POST", &refetch, Value::Null, who).await;
@@ -1114,58 +1141,37 @@ async fn members_see_and_manage_only_the_connectors_they_added() {
 	}
 	assert_eq!(names(alex).await.1, 1);
 
-	connectors::run(&api.harness.app, &connectors, "pay")
+	connectors::run(&api.library("sam"), &for_sam, "pay")
 		.await
 		.unwrap();
 	assert_eq!(names(sam).await.1, 1);
-	assert_eq!(names(alex).await.1, 2);
-	let (_, mine) = call("GET", "/api/connectors", Value::Null, sam).await;
-	assert_eq!(mine["items"][0]["connector"], "pay");
-	let own = format!(
-		"/api/connectors/items/{}/refetch",
-		mine["items"][0]["id"].as_i64().unwrap()
-	);
-	let (status, _) = call("POST", &own, Value::Null, sam).await;
-	assert_eq!(status, StatusCode::OK);
+	assert_eq!(names(alex).await.1, 1);
 	let (status, _) = call("POST", &refetch, Value::Null, alex).await;
 	assert_eq!(status, StatusCode::OK);
 
-	let (status, edited) = call("PUT", "/api/connectors/pay", edit.clone(), alex).await;
+	let (status, edited) = call("PUT", "/api/connectors/pay", edit.clone(), sam).await;
 	assert_eq!(status, StatusCode::OK, "{edited}");
-	assert_eq!(edited["owner"], "sam", "an admin's edit leaves the owner");
 	assert_eq!(edited["schedule"], "daily 07:00");
 	let (status, _) = call("DELETE", "/api/connectors/pay", Value::Null, sam).await;
 	assert_eq!(status, StatusCode::OK);
 	let (status, _) = call("DELETE", "/api/connectors/bank", Value::Null, alex).await;
 	assert_eq!(status, StatusCode::OK);
 	assert!(names(alex).await.0.is_empty());
-}
-
-fn store_item(harness: &Harness) -> i64 {
-	harness
-		.app
-		.index()
-		.connector_items(Some("bank"), 1)
-		.unwrap()[0]
-		.id
+	assert_eq!(names(kim).await.0, ["bank"]);
 }
 
 #[tokio::test]
-async fn a_removed_name_starts_clean_for_anyone_but_the_owner_who_removed_it() {
+async fn a_removed_connector_added_again_picks_up_where_it_stopped_in_its_library_only() {
 	let home = household(None).await;
 	let api: &Api = &home.api;
-	api.add_user("kim", Role::Member);
-	let kim = api.token("kim", "phone", Scope::Write);
-	let (alex, sam, kim) = (As::Token(&home.alex), As::Token(&home.sam), As::Token(&kim));
+	let (alex, sam) = (As::Token(&home.alex), As::Token(&home.sam));
 	let site = Arc::new(Site::default());
 	site.add(
 		"2026-10",
 		"October payslip",
 		&text_pdf(&["Payslip October"]),
 	);
-	let connectors = open(&api.harness, site.kinds());
-	assert!(api.harness.app.set_connectors(connectors.clone()).is_ok());
-	let app = &api.harness.app;
+	let all = connectors_of(api, &site, &["alex", "sam"]);
 
 	let call = async |method: &str, uri: &str, body: Value, who: As<'_>| {
 		let answer = api.call(method, uri, body, who).await;
@@ -1177,64 +1183,56 @@ async fn a_removed_name_starts_clean_for_anyone_but_the_owner_who_removed_it() {
 		assert_eq!(status, StatusCode::CREATED, "{added}");
 		added
 	};
-	let run = async |who: As<'_>| {
+	let run = async |who: As<'_>, user: &str, connectors: &Arc<Connectors>| {
 		let (status, _) = call("POST", "/api/connectors/pay/login", Value::Null, who).await;
 		assert_eq!(status, StatusCode::OK);
 		let code = json!({"code": CODE});
 		let (status, _) = call("POST", "/api/connectors/pay/login/code", code, who).await;
 		assert_eq!(status, StatusCode::OK);
-		connectors::run(app, &connectors, "pay").await.unwrap()
+		connectors::run(&api.library(user), connectors, "pay")
+			.await
+			.unwrap()
 	};
 	let remove = async |who: As<'_>| {
 		let (status, _) = call("DELETE", "/api/connectors/pay", Value::Null, who).await;
 		assert_eq!(status, StatusCode::OK);
 	};
 	let listed = async |who: As<'_>| call("GET", "/api/connectors", Value::Null, who).await.1;
-	let waiting = |app: &violet::App| {
+	let waiting = |user: &str| {
 		let sha = hash::sha256(&text_pdf(&["Payslip October"]));
-		app.index().connector_hint(&sha).unwrap().is_some()
+		api.library(user)
+			.index()
+			.connector_hint(&sha)
+			.unwrap()
+			.is_some()
 	};
 
 	add(sam).await;
-	assert_eq!(run(sam).await.ingested, 1);
-	assert!(waiting(app));
+	assert_eq!(run(sam, "sam", &all[1]).await.ingested, 1);
+	assert!(waiting("sam"));
 	remove(sam).await;
-	assert_eq!(listed(alex).await["items"][0]["title"], "October payslip");
-	assert_eq!(listed(sam).await["items"], json!([]));
+	assert_eq!(listed(sam).await["items"][0]["title"], "October payslip");
+	assert_eq!(listed(alex).await["items"], json!([]));
 
 	let back = add(sam).await;
 	assert_eq!(
 		back["counts"]["ingested"], 1,
 		"the owner picks up where it stopped"
 	);
-	assert_eq!(listed(sam).await["items"][0]["title"], "October payslip");
-	assert_eq!(run(sam).await.ingested, 0);
-	assert!(waiting(app));
-	remove(sam).await;
+	assert_eq!(run(sam, "sam", &all[1]).await.ingested, 0);
+	assert!(waiting("sam"));
 
-	let theirs = add(kim).await;
-	assert_eq!(theirs["owner"], "kim");
+	let theirs = add(alex).await;
 	assert_eq!(
 		theirs["counts"],
 		json!({"ingested": 0, "skipped": 0, "failed": 0})
 	);
-	let seen = listed(kim).await;
-	assert_eq!(seen["items"], json!([]));
-	assert!(!seen.to_string().contains("October"), "{seen}");
-	assert_eq!(listed(alex).await["items"], json!([]));
-	assert!(!waiting(app));
+	assert!(!listed(alex).await.to_string().contains("October"));
+	assert!(!waiting("alex"));
 	assert_eq!(
-		run(kim).await.ingested,
+		run(alex, "alex", &all[0]).await.ingested,
 		1,
 		"nothing of sam's holds a fetch back"
 	);
-	assert_eq!(listed(kim).await["items"].as_array().unwrap().len(), 1);
-	remove(kim).await;
-
-	let admins = add(alex).await;
-	assert_eq!(admins["owner"], "alex");
-	assert_eq!(admins["counts"]["ingested"], 0);
-	assert_eq!(listed(alex).await["items"], json!([]));
-	assert_eq!(run(alex).await.ingested, 1);
-	assert_eq!(site.fetched(), ["2026-10", "2026-10", "2026-10"]);
+	assert_eq!(site.fetched(), ["2026-10", "2026-10"]);
 }

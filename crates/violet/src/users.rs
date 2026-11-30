@@ -1,5 +1,5 @@
-//! Changes to the users file and the private areas. Each one is a journaled change of a
-//! settings file, so it can be undone.
+//! Changes to the users file. Each one is a journaled change of a settings file, recorded in
+//! the journal of the library it is made from, so it can be undone.
 
 use std::io::ErrorKind;
 
@@ -8,8 +8,8 @@ use time::OffsetDateTime;
 use violet_core::Entry;
 
 use crate::auth::{
-	AREAS_FILE, Account, Actor, Areas, Role, Scope, StoredPasskey, Token, USERS_FILE, User, Users,
-	new_token, valid_label, valid_name,
+	Account, Actor, Role, Scope, StoredPasskey, Token, USERS_FILE, User, Users, new_token,
+	valid_label, valid_name, valid_user,
 };
 use crate::{App, Error, Result, ops};
 
@@ -80,15 +80,14 @@ impl From<&Account> for UserView {
 }
 
 /// The users, without token hashes; none without a users file.
-pub fn list(app: &App) -> Result<Option<Vec<UserView>>> {
-	Ok(app
-		.auth
+pub fn list(auth: &crate::auth::Auth) -> Result<Option<Vec<UserView>>> {
+	Ok(auth
 		.users()?
 		.map(|users| users.users.iter().map(UserView::from).collect()))
 }
 
 fn read(app: &App, file: &str) -> Result<Option<Vec<u8>>> {
-	match std::fs::read(app.library.root().join(file)) {
+	match std::fs::read(app.auth.root().join(file)) {
 		Ok(bytes) => Ok(Some(bytes)),
 		Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
 		Err(error) => Err(error.into()),
@@ -101,7 +100,8 @@ fn json(value: &impl Serialize) -> Result<Vec<u8>> {
 	Ok(bytes)
 }
 
-/// Reads the users file again under the index lock, edits it and writes it as one change.
+/// Reads the users file again under the settings and index locks, edits it and writes it as
+/// one change.
 fn edit_users(
 	app: &App,
 	by: &Actor,
@@ -109,6 +109,7 @@ fn edit_users(
 	summary: String,
 	edit: impl FnOnce(&mut Users) -> Result<()>,
 ) -> Result<Entry> {
+	let _settings = app.auth.settings_lock();
 	let mut index = app.index();
 	let mut users = match read(app, USERS_FILE)? {
 		Some(bytes) => Users::parse(&bytes)?,
@@ -142,7 +143,7 @@ pub fn add(
 	role: Role,
 	password: Option<String>,
 ) -> Result<Entry> {
-	valid_name("user", name)?;
+	valid_user(name)?;
 	let summary = format!("Added user {name} ({})", role_name(role));
 	edit_users(app, &by.actor(), check, summary, |users| {
 		if users.get(name).is_some() {
@@ -162,7 +163,7 @@ pub fn add(
 /// The first admin, with a passkey, while no account has a credential; an account without one
 /// of that name is claimed.
 pub fn set_up(app: &App, by: &User, name: &str, passkey: StoredPasskey) -> Result<Entry> {
-	valid_name("user", name)?;
+	valid_user(name)?;
 	let summary = format!("Set up the admin {name}");
 	edit_users(app, &by.actor(), NO_CHECK, summary, |users| {
 		if users.any_credential() {
@@ -398,61 +399,6 @@ pub fn revoke_token(app: &App, by: &User, check: Check, user: &str, name: &str) 
 		account.tokens.retain(|token| token.name != name);
 		Ok(())
 	})
-}
-
-pub fn areas(app: &App) -> Result<Areas> {
-	Ok(app
-		.auth
-		.areas()?
-		.map(|areas| (*areas).clone())
-		.unwrap_or_default())
-}
-
-/// Replaces the list of private areas; members must be users when there is a users file.
-pub fn set_areas(app: &App, by: &User, mut areas: Areas) -> Result<Entry> {
-	for private in &mut areas.private {
-		private.area = private
-			.area
-			.split_whitespace()
-			.collect::<Vec<_>>()
-			.join(" ");
-		let mut members: Vec<String> = Vec::new();
-		for member in &private.members {
-			let member = member.trim().to_string();
-			if !members
-				.iter()
-				.any(|known| known.eq_ignore_ascii_case(&member))
-			{
-				members.push(member);
-			}
-		}
-		private.members = members;
-	}
-	areas.validate()?;
-	let mut index = app.index();
-	if let Some(bytes) = read(app, USERS_FILE)? {
-		let users = Users::parse(&bytes)?;
-		for member in areas.private.iter().flat_map(|private| &private.members) {
-			if users.get(member).is_none() {
-				return Err(Error::Invalid(format!("{member} is not a user")));
-			}
-		}
-	}
-	let current = match read(app, AREAS_FILE)? {
-		Some(bytes) => Areas::parse(&bytes)?,
-		None => Areas::default(),
-	};
-	if current == areas {
-		return Err(Error::Invalid("the private areas are already so".into()));
-	}
-	ops::write_settings(
-		app,
-		&mut index,
-		&by.actor(),
-		AREAS_FILE,
-		Some(&json(&areas)?),
-		"Changed the private areas".into(),
-	)
 }
 
 fn role_name(role: Role) -> &'static str {

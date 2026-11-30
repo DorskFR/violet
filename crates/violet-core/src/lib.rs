@@ -17,7 +17,7 @@ pub use connectors::{ConnectorAdded, ConnectorDefinition, ConnectorRun, Connecto
 pub use index::{
 	ConnectorHint, ConnectorItem, ConnectorItemRecord, ConnectorItemStatus, ConnectorSummary,
 	DuplicateCopy, Facet, Facets, Hit, Index, MailHint, MailRecord, MailStatus, MailSummary,
-	ProcessedMail, Query, SearchResult, SourceSummary, Viewer,
+	ProcessedMail, Query, SearchResult, SourceSummary,
 };
 pub use jobs::{Job, JobKind, JobQueue, JobState};
 pub use journal::{Action, Entry, Journal, Pending, Step};

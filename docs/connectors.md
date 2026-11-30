@@ -1,21 +1,20 @@
 # Connectors
 
-A connector brings documents into `inbox/` on a schedule: it signs in to a website as you and
+A connector brings documents into the inbox of its user's library (`users/<name>/inbox/`) on a
+schedule: it signs in to a website as you and
 takes its payslips, statements or invoices, or it takes the attachments of a mailbox. Each
 connector runs on its own; one that fails does not hold up the others.
 
 Connectors are added, edited and removed in Settings, Connectors, by anyone signed in who may
 change documents (the `write` scope); [docs/api.md](api.md) has the endpoints behind it. A
-connector belongs to its owner: the user who added it, or the user an admin chose when adding
-or editing it. Members see and manage their own and cannot give them away; admins see and
-manage all of them. Adding, editing or removing one takes effect at once, without a restart.
+connector is in the library of the user who added it: everyone, admins included, sees and
+manages the connectors of their own library only, and nobody can add one to another user's.
+Adding, editing or removing one takes effect at once, without a restart.
 
-- Name: letters, digits, `-`, `_`, `.`; unique, and fixed once added. It names the connector
+- Name: letters, digits, `-`, `_`, `.`; unique in the library, and fixed once added. It names the connector
   in the API, in the records and in each document's sidecar.
 - Kind: `moneyforward`, see below, or `imap`, a mailbox, see [docs/mail.md](mail.md). Fixed
   once added.
-- Owner: only an admin sees this field, in a library with users. Giving a connector to another
-  user also gives them the record of what it handled.
 - Username and password: what to sign in to the site with. They are kept in
   `.connectors.sqlite`. The password is never shown again: not in the settings, an API answer,
   a log or an error. Leaving it empty in an edit keeps it. Changing the username or the
@@ -27,13 +26,12 @@ manage all of them. Adding, editing or removing one takes effect at once, withou
 - Area and tags: applied to every document the connector brings, over what the model chose.
 - The options of the kind; each kind refuses the ones it does not know.
 
-The documents a connector brings are filed for its owner, who may get them in their private
-areas. Removing a connector deletes its username, password and saved sign-in. Its name and its
-owner stay known, and so does the record of which remote documents it handled: when its owner
-adds a connector under that name again, it does not fetch everything again. When anyone else
-takes the name, an admin included, that record is forgotten first: they see none of the
-earlier documents and their connector fetches whatever the site lists. The same holds for the
-mails of a mailbox.
+The documents a connector brings are filed in its library, for the user who added it. Removing
+a connector deletes its username, password and saved sign-in. Its name stays known in the
+library, and so does the record of which remote documents it handled: adding a connector under
+that name again does not fetch everything again. Another user's library knows nothing of it:
+their connector of the same name fetches whatever the site lists. The same holds for the mails
+of a mailbox.
 
 `VIOLET_CONNECTORS_CONFIG`, the JSON config file it named and the `username_env` and
 `password_env` variables are gone: the server logs a warning when the variable is still set
@@ -73,9 +71,9 @@ Once signed in, the connector runs at once and then on its schedule.
 
 ## What is kept
 
-- `.connectors.sqlite` in the library root: the connectors themselves with their usernames
-  and passwords, what each saved to sign in with, its last runs, and the name and owner of
-  each removed connector. It is not library data
+- `.connectors.sqlite` in the folder of each user's library (`users/<name>/`): the connectors
+  of that library with their usernames and passwords, what each saved to sign in with, its last
+  runs, and the name of each removed connector. It is not library data
   and not in the journal. Losing it means adding the connectors again and entering a code for
   each site, nothing else. Treat it as a secret. A file from before connectors were kept in
   it is brought up to date when the server starts; the saved sign-ins it held go, since
@@ -143,10 +141,10 @@ pub fn builtin() -> Kinds {
   section is about that.
 - A `Runner` does a whole run itself, for a source that listing and fetching does not fit. It
   checks the options (`check`), runs (`run`, with the app, the config, the names of the
-  owner's other connectors of the kind and a `still` to ask whether the connector was edited
+  library's other connectors of the kind and a `still` to ask whether the connector was edited
   or removed meanwhile) and answers for its own records, kept under the connector's name:
   `counts`, `kept` and `forget`. It signs in with the connector's username and password at
-  each run and never asks for a code. Schedule, Run now, last run, error, backoff, owner and
+  each run and never asks for a code. Schedule, Run now, last run, error, backoff and
   the API are the framework's as for a site. `imap` is one: its run is one sync of the
   mailbox, and its records are `mail_processed` and `mail_files`.
 
@@ -170,7 +168,7 @@ entry, that follows.
   its extension; `date` is `YYYY-MM-DD` when the site tells.
 - `fetch(remote_id)` returns the bytes.
 
-Errors are shown to the connector's owner and to admins, and logged: put no credential, cookie or token in them. The
+Errors are shown to the user whose library the connector is in, and logged: put no credential, cookie or token in them. The
 framework does the rest: schedule, retries, which documents are new, the inbox, provenance,
 area and tags, the API and the settings page.
 

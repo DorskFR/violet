@@ -8,34 +8,34 @@ use kagi::{CredentialStore, Passkey, Removal, Stored, StoredPasskey as KagiPassk
 use time::OffsetDateTime;
 use violet_core::Entry;
 
-use crate::app::blocking;
 use crate::auth::{StoredPasskey, User};
 use crate::login::{self, Login, WRONG_PASSKEY};
+use crate::server::blocking;
 use crate::users::{self, LAST_WAY_IN};
-use crate::{App, Error, Result};
+use crate::{Error, Result, Server};
 
 /// The passkeys of the users file. `by` is who adds and removes them; the entry of the last
 /// such change is kept for the answer.
 pub struct Store {
-	app: Arc<App>,
+	server: Arc<Server>,
 	by: Option<User>,
 	entry: Mutex<Option<Entry>>,
 }
 
 impl Store {
 	/// For sign-ins, which change nothing but counters.
-	pub fn new(app: &Arc<App>) -> Self {
+	pub fn new(server: &Arc<Server>) -> Self {
 		Self {
-			app: app.clone(),
+			server: server.clone(),
 			by: None,
 			entry: Mutex::new(None),
 		}
 	}
 
-	pub fn by(app: &Arc<App>, user: &User) -> Self {
+	pub fn by(server: &Arc<Server>, user: &User) -> Self {
 		Self {
 			by: Some(user.clone()),
-			..Self::new(app)
+			..Self::new(server)
 		}
 	}
 
@@ -58,7 +58,7 @@ impl Store {
 
 	fn all(&self) -> Result<Vec<Stored<Self>>> {
 		Ok(self
-			.app
+			.server
 			.auth
 			.users()?
 			.map(|users| {
@@ -118,8 +118,8 @@ impl CredentialStore for Store {
 			},
 		);
 		let id = passkey.cred_id().to_vec();
-		let entry = blocking(&self.app, move |app| {
-			users::add_passkey(app, &by, &user, stored)
+		let entry = blocking(&self.server, move |server| {
+			users::add_passkey(server.tenant_of(&by)?.as_ref(), &by, &user, stored)
 		})
 		.await?;
 		self.keep(entry);
@@ -127,9 +127,14 @@ impl CredentialStore for Store {
 	}
 
 	async fn update(&self, id: &Vec<u8>, passkey: &Passkey) -> Result<()> {
+		let owner = self
+			.find(id)
+			.await?
+			.map(|stored| stored.user)
+			.ok_or_else(|| Error::NotFound("no such passkey".into()))?;
 		let (id, passkey) = (id.clone(), passkey.clone());
-		let entry = blocking(&self.app, move |app| {
-			users::update_passkey(app, &id, &passkey)
+		let entry = blocking(&self.server, move |server| {
+			users::update_passkey(server.tenant(&owner)?.as_ref(), &id, &passkey)
 		})
 		.await?;
 		self.keep(entry);
@@ -139,8 +144,8 @@ impl CredentialStore for Store {
 	async fn remove(&self, user: &String, id: &Vec<u8>, keep_last: bool) -> Result<Removal> {
 		let by = self.changer()?;
 		let (user, id) = (user.clone(), id.clone());
-		let removed = blocking(&self.app, move |app| {
-			users::remove_passkey(app, &by, &user, &id, keep_last)
+		let removed = blocking(&self.server, move |server| {
+			users::remove_passkey(server.tenant_of(&by)?.as_ref(), &by, &user, &id, keep_last)
 		})
 		.await;
 		match removed {

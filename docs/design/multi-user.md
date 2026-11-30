@@ -1,21 +1,20 @@
 # Multi-user support
 
-Household scale: a few people share one library. Some documents are private to one person.
+Household scale: a few people share one server, each with a library of their own.
 
 ## Goals
 
 - Every request runs as a known user, and every journal entry names that user.
 - People sign in with a name plus a password or a passkey. Scripts and the phone use tokens.
-- An area can be private to some users: its documents stay out of their search results, facets,
-  activity and file endpoints, and out of the counts.
-- The library stays the source of truth: users, credentials and area visibility live in files,
-  never only in a database.
+- Every user has their own library: their files, inbox, scans, connectors and mails. Nobody,
+  admins included, reads the library of another user through violet.
+- The files stay the source of truth: users and credentials live in files, never only in a
+  database.
 - Turning accounts on never locks out today's single user.
 
 ## Non-goals
 
-- Per-document ACLs, groups, or object ownership.
-- Several tenants in one server. Run a second instance on another library instead.
+- Per-document ACLs, groups, or sharing documents between libraries.
 - Signup, invitations, email password reset. An admin sets or resets passwords; the CLI is the
   last resort.
 - Client-certificate identity. The tegata mTLS gateway stays in front of violet and decides
@@ -37,8 +36,9 @@ it is rolled out:
 | `optional` | runs as the implicit admin, as today. Login, passkeys and setup work. Used to verify login live before relying on it. |
 | `required` | 401, once some account has a password or a passkey. Before that, the implicit admin, and setup is offered. |
 
-The implicit admin records `actor: "user"` as today. Private areas do not hide anything from it,
-so `optional` must not stay on once someone has private documents.
+The implicit admin records `actor: "user"` and works in the library of `admin`
+(`users/admin/`). Anyone who reaches the server is that admin in `optional`, so `optional` must
+not stay on once the libraries hold documents.
 
 `VIOLET_PUBLIC_URL` (e.g. `https://violet.dorsk.dev`) is required when the mode is not `off`.
 It gives the WebAuthn relying party: its host is the RP id, and its origin is the only origin
@@ -48,22 +48,21 @@ accepted for passkey ceremonies.
 
 - While no account has a credential, `GET /api/auth` reports `setup: true` and every page of
   the UI leads to "Create your account": a name, the setup token and a passkey.
-- The setup token is `VIOLET_SETUP_TOKEN`, else a random one violet writes to `.setup-token` in
-  the library (mode 0600) and names in a warning, never in the log line itself.
+- The setup token is `VIOLET_SETUP_TOKEN`, else a random one violet writes to `.setup-token` at
+  the root (mode 0600) and names in a warning, never in the log line itself.
   `kubectl exec deploy/violet -- violet setup-token` prints it. Reaching the server is not
   enough to become its admin.
 - `POST /api/auth/setup/start {name, token}` then `…/finish {…, token}` creates that admin with
   the passkey, as a journaled settings change, and signs them in. It is refused once any account
   has a credential, and the generated token file is deleted.
-- Existing documents and journal entries are untouched. Old entries keep `actor: "user"`; the
-  Activity page shows them as before. The first admin sees every area that is not private, i.e.
-  everything today.
+- The first admin gets an empty library of their own; what the implicit admin filed before stays
+  in `users/admin/`.
 - Recovery when nobody can sign in: `kubectl exec deploy/violet -- violet user password <name>`
   (reads the new password on stdin), or `VIOLET_LOGIN=optional` for a restart.
 
 ## Users file
 
-`.users.json` at the library root, written only through the journal (`settings` action), parsed
+`.users.json` at the root, written only through the journal (`settings` action), parsed
 strictly and reloaded when it changes, as before. The `identities` field is gone; a file that
 still has it is refused.
 
@@ -184,35 +183,36 @@ runs as `VIOLET_USER` or the OS user, sees everything and is an admin: it alread
 
 | | member | admin |
 |---|---|---|
-| search, view, download visible documents | yes | yes |
-| upload, edit, split, merge, rotate visible documents | yes | yes |
-| undo own entries | yes | yes |
-| undo another user's entry | no | yes |
+| search, view, download, upload, edit, split, merge, rotate the documents of their library | yes | yes |
+| undo the entries of their library | yes | yes |
+| connectors, mailboxes and scans of their library | yes | yes |
+| anything in another user's library | no | no |
 | own password, passkeys, sessions | yes | yes |
-| users, passwords of others, tokens, area visibility, the connectors and mailboxes of others | no | yes |
+| users, passwords of others, tokens, scanner hosts | no | yes |
 
 A change of the users file is refused when the sender would not be an admin afterwards (the
 last admin cannot demote or remove themselves).
 
-## Private areas
+## Libraries
 
-`.areas.json` at the library root, journaled:
-
-```json
-{ "private": [{ "area": "Health/Sam", "members": ["sam"] }] }
+```text
+<root>/.users.json .scanners.json .passkeys.key .setup-token .sessions.sqlite .lock
+<root>/users/<name>/inbox/ library/ .originals/ .journal.jsonl .index.sqlite .connectors.sqlite
 ```
 
-- An area that is not listed is visible to everyone.
-- The index stores `area` per document. Every query (search, facets, activity, documents/{id},
-  file, pages) adds the viewer's filter, built in one function in `index.rs` from
-  `violet_core::Viewer`. No handler builds its own SQL.
-- A document the user cannot see answers 404, not 403.
-- An admin who is not a member of a private area does not see it, but can add themselves through
-  `/api/areas`. Area names match without case.
-- The model files into a private area only if the uploader is a member. Mail-ingested documents
-  carry the rule owner as uploader. Files dropped straight into the inbox have no uploader and
-  are never filed into a private area.
-- Merging documents from areas with different visibility is refused.
+- The server holds one library per user, named by the user name in lower case, opened at
+  startup for every user and when one is added. Each has its own inbox watcher, job queue,
+  journal and connectors; the model and a limit of one job at a time are shared.
+- Every request works in the library of the user it runs as. A document of another library is
+  not in that index and answers 404.
+- Removing a user stops the work of their library and deletes nothing; adding the name again
+  gives it back.
+- A root laid out with one library (`library/`, `inbox/`, … at the root) is moved into
+  `users/<name>/` at startup, `<name>` being `VIOLET_MIGRATE_TO` or else the only admin of the
+  users file; violet refuses to start when that is ambiguous. Each item is renamed, never
+  copied, never over something that is there, so a move cut short goes on at the next start.
+  Paths in the index, the journal and `.pending.json` are relative to the library, so undo keeps
+  working; the index is rebuilt after the move. Every connector of that library stays in it.
 
 ## Journal
 
@@ -271,6 +271,5 @@ names the user and never a secret.
 
 ## Earlier design
 
-Steps 1, 2 and 4 of the first rollout (viewer plumbing, users file with tokens, private areas)
-are built and stay. The certificate step (gateway XFCC → user) is dropped: no users file was ever
-written live, so nothing needs migrating.
+The first rollout made one library shared by everyone, with areas private to some users
+(`.areas.json`). That is replaced by a library per user; `.areas.json` is ignored.

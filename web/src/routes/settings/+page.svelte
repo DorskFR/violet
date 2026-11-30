@@ -3,7 +3,6 @@
 		Badge,
 		Button,
 		Callout,
-		Checkbox,
 		ConfirmModal,
 		CopyButton,
 		EmptyState,
@@ -23,10 +22,8 @@
 	} from '@dorsk/tsumikit';
 	import { resolve } from '$app/paths';
 	import {
-		type Areas,
 		api,
 		errorMessage,
-		type PrivateArea,
 		type Role,
 		type Scope,
 		type User,
@@ -37,7 +34,7 @@
 	import ScannerHosts from '#lib/components/ScannerHosts.svelte';
 	import { session } from '#lib/session.svelte.ts';
 	import { announce } from '#lib/undo';
-	import { cleanAreas, expiryFromDate, isAdmin, isExpired, parseNames } from '#lib/users';
+	import { expiryFromDate, isAdmin, isExpired } from '#lib/users';
 
 	const uid = $props.id();
 
@@ -52,10 +49,7 @@
 	];
 
 	let users = $state<Users | null>(null);
-	let areas = $state<Areas | null>(null);
-	let draft = $state<PrivateArea[]>([]);
 	let error = $state('');
-	let knownAreas = $state<string[]>([]);
 
 	let userOpen = $state(false);
 	let editing = $state<User | null>(null);
@@ -88,12 +82,6 @@
 	let revoking = $state<{ user: string; token: string } | null>(null);
 	let revokeOpen = $state(false);
 
-	let savingAreas = $state(false);
-
-	const names = $derived(users?.users.map((u) => u.name) ?? []);
-	const areasDirty = $derived(
-		areas !== null && JSON.stringify(cleanAreas(draft)) !== JSON.stringify(areas.private),
-	);
 
 	const undoable = {
 		undo: (entry: string) => api.undo(entry),
@@ -104,30 +92,16 @@
 	async function load() {
 		error = '';
 		try {
-			const [u, a] = await Promise.all([api.users(), api.areas()]);
-			users = u;
-			areas = a;
-			draft = a.private.map((p) => ({ area: p.area, members: [...p.members] }));
+			users = await api.users();
 		} catch (e) {
 			error = errorMessage(e, 'The settings could not be loaded.');
-		}
-	}
-
-	async function loadKnownAreas() {
-		try {
-			knownAreas = (await api.facets()).areas.map((f) => f.value);
-		} catch {
-			knownAreas = [];
 		}
 	}
 
 	const admin = $derived(isAdmin(session.me));
 
 	$effect(() => {
-		if (admin) {
-			load();
-			loadKnownAreas();
-		}
+		if (admin) load();
 	});
 
 	function done(message: string, entry: string) {
@@ -274,29 +248,6 @@
 	function passkeyCount(n: number): string {
 		return n === 0 ? 'no passkey' : n === 1 ? '1 passkey' : `${n} passkeys`;
 	}
-
-	function memberChoices(area: PrivateArea): string[] {
-		return [...names, ...area.members.filter((m) => !names.includes(m))];
-	}
-
-	function toggleMember(area: PrivateArea, name: string, on: boolean) {
-		area.members = on
-			? [...area.members.filter((m) => m !== name), name]
-			: area.members.filter((m) => m !== name);
-	}
-
-	async function saveAreas() {
-		savingAreas = true;
-		try {
-			const { entry } = await api.saveAreas({ private: cleanAreas(draft) });
-			done('Private areas saved', entry);
-			await load();
-		} catch (e) {
-			toasts.error(errorMessage(e, 'The private areas could not be saved.'));
-		} finally {
-			savingAreas = false;
-		}
-	}
 </script>
 
 <svelte:head>
@@ -319,7 +270,7 @@
 			actionLabel="Try again"
 			onAction={load}
 		/>
-	{:else if !users || !areas}
+	{:else if !users}
 		<Skeleton lines={8} />
 	{:else}
 		<Stack gap="var(--sp-2)">
@@ -416,83 +367,6 @@
 			{/if}
 		</Stack>
 
-		<Stack gap="var(--sp-2)">
-			<SectionHeader title="Private areas" level={2} size="sm" count={draft.length || undefined} />
-			<Text as="p" tone="muted" size="sm">
-				Documents in a private area are visible to its members only. Areas not listed are visible to
-				everyone.
-			</Text>
-			{#if draft.length > 0}
-				<ul class="plain-list rows">
-					{#each draft as area, i (i)}
-						<li class="area">
-							<div class="line">
-								<Input
-									bind:value={area.area}
-									placeholder="Health/Sam"
-									list="{uid}-areas"
-									aria-label="Private area {i + 1}"
-									autocomplete="off"
-								/>
-								<IconButton
-									icon="trash"
-									label="Remove private area {area.area || i + 1}"
-									variant="ghost"
-									box="sm"
-									hoverDanger
-									onclick={() => (draft = draft.filter((_, j) => j !== i))}
-								/>
-							</div>
-							{#if users.configured && memberChoices(area).length > 0}
-								<div class="members">
-									{#each memberChoices(area) as name (name)}
-										<Checkbox
-											label={name}
-											checked={area.members.includes(name)}
-											onchange={(e) => toggleMember(area, name, e.currentTarget.checked)}
-										/>
-									{/each}
-								</div>
-							{:else}
-								<Input
-									value={area.members.join(', ')}
-									placeholder="Members, separated by commas"
-									aria-label="Members of private area {area.area || i + 1}"
-									autocomplete="off"
-									onchange={(e) => (area.members = parseNames(e.currentTarget.value))}
-								/>
-							{/if}
-							{#if area.members.length === 0}
-								<Text size="sm" tone="warn">Nobody is a member: nobody sees this area.</Text>
-							{/if}
-						</li>
-					{/each}
-				</ul>
-			{:else}
-				<Text as="p" tone="muted" size="sm">No area is private.</Text>
-			{/if}
-			<datalist id="{uid}-areas">
-				{#each knownAreas as a (a)}<option value={a}></option>{/each}
-			</datalist>
-			<div class="actions">
-				<Button
-					size="sm"
-					onclick={() => (draft = [...draft, { area: '', members: [] }])}
-				>
-					Add private area
-				</Button>
-				<Button
-					size="sm"
-					variant="primary"
-					disabled={!areasDirty}
-					loading={savingAreas}
-					onclick={saveAreas}
-				>
-					Save private areas
-				</Button>
-			</div>
-		</Stack>
-
 		<ScannerHosts />
 
 		<Connectors />
@@ -511,7 +385,7 @@
 					<Input id="{uid}-name" bind:value={userName} autocomplete="off" />
 				</Field>
 			{/if}
-			<Field label="Role" for="{uid}-role" hint="Admins manage users, tokens and private areas.">
+			<Field label="Role" for="{uid}-role" hint="Admins manage users, tokens and the scanner hosts. Everyone has a library of their own.">
 				<Select id="{uid}-role" bind:value={userRole} options={ROLES} />
 			</Field>
 			{#if !editing}
@@ -664,8 +538,7 @@
 	.head,
 	.line,
 	.token,
-	.secret,
-	.actions {
+	.secret {
 		display: flex;
 		align-items: center;
 		gap: var(--sp-2);
@@ -692,17 +565,9 @@
 		gap: var(--sp-1);
 		padding-inline-start: var(--sp-4);
 	}
-	.members {
-		display: flex;
-		flex-wrap: wrap;
-		gap: var(--sp-2) var(--sp-4);
-	}
 	.secret {
 		padding: var(--sp-2) var(--sp-3);
 		border-radius: var(--radius-md);
 		background: var(--bg-elevated);
-	}
-	.actions {
-		flex-wrap: wrap;
 	}
 </style>

@@ -1,4 +1,4 @@
-import type { Me, PrivateArea, TokenInfo } from './api';
+import type { Me, TokenInfo } from './api';
 
 export function isAdmin(me: Me | null): boolean {
 	return me !== null && me.role === 'admin' && me.scope === 'admin';
@@ -30,15 +30,4 @@ export function expiryFromDate(date: string): string | undefined {
 
 export function isExpired(token: TokenInfo, now: Date = new Date()): boolean {
 	return token.expires !== null && new Date(token.expires).getTime() <= now.getTime();
-}
-
-/** Empty area names and duplicate areas or members are dropped; the first occurrence wins. */
-export function cleanAreas(areas: PrivateArea[]): PrivateArea[] {
-	const out: PrivateArea[] = [];
-	for (const { area, members } of areas) {
-		const name = area.trim();
-		if (!name || out.some((a) => a.area === name)) continue;
-		out.push({ area: name, members: [...new Set(members.map((m) => m.trim()).filter(Boolean))] });
-	}
-	return out;
 }

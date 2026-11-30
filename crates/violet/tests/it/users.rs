@@ -7,7 +7,7 @@ use axum::http::{Request, StatusCode, header};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tower::ServiceExt;
-use violet::auth::{AREAS_FILE, AuthConfig, Role, Scope, USERS_FILE, User};
+use violet::auth::{AuthConfig, Role, Scope, USERS_FILE, User};
 use violet::http::router;
 use violet::ops::{self, Patch};
 use violet::pipeline::{self, Outcome};
@@ -86,21 +86,28 @@ pub struct Household {
 	pub alex: String,
 	pub sam: String,
 	pub sam_reader: String,
-	/// The pharmacy receipt, in Health, which only alex sees.
-	pub private: String,
-	/// The electricity bill, in Housing.
-	pub public: String,
+	/// The pharmacy receipt of alex, in Health.
+	pub receipt: String,
+	/// The electricity bill of alex, in Housing.
+	pub bill: String,
+	/// The memo of sam, in Work.
+	pub memo: String,
 }
 
 impl Api {
 	pub async fn new(config: Option<AuthConfig>) -> Self {
+		let api = Self::empty(config).await;
+		api.harness.ingest("three.pdf", &three_pages()).await;
+		api
+	}
+
+	pub async fn empty(config: Option<AuthConfig>) -> Self {
 		let fake = splitting_fake().await;
 		let harness = Harness::new(fake.models());
 		if let Some(config) = config {
-			harness.app.auth.configure(config).unwrap();
+			harness.server.auth.configure(config).unwrap();
 		}
-		harness.ingest("three.pdf", &three_pages()).await;
-		let router = router(harness.app.clone());
+		let router = router(harness.server.clone());
 		Self { harness, router }
 	}
 
@@ -199,6 +206,40 @@ impl Api {
 			.to_string()
 	}
 
+	pub fn library(&self, user: &str) -> std::sync::Arc<violet::App> {
+		self.harness.server.tenant(user).unwrap()
+	}
+
+	pub async fn fill(&self, user: &str) {
+		let library = self.library(user);
+		std::fs::write(library.library.inbox().join("three.pdf"), three_pages()).unwrap();
+		pipeline::ingest(&library, std::path::Path::new("three.pdf"))
+			.await
+			.unwrap();
+	}
+
+	pub fn id_in(&self, user: &str, title: &str) -> String {
+		self.library(user)
+			.library
+			.sidecars()
+			.unwrap()
+			.into_iter()
+			.find(|(_, sidecar)| sidecar.title == title)
+			.unwrap_or_else(|| panic!("no {title} for {user}"))
+			.1
+			.id
+			.to_string()
+	}
+
+	pub fn last_entry_of(&self, user: &str) -> violet_core::Entry {
+		self.library(user)
+			.journal()
+			.entries()
+			.unwrap()
+			.pop()
+			.unwrap()
+	}
+
 	pub fn add_user(&self, name: &str, role: Role) {
 		users::add(
 			&self.harness.app,
@@ -238,14 +279,6 @@ impl Api {
 		.unwrap()
 		.0
 	}
-
-	pub fn private(&self, area: &str, members: &[&str]) {
-		let areas = serde_json::from_value(json!({
-			"private": [{"area": area, "members": members}]
-		}))
-		.unwrap();
-		users::set_areas(&self.harness.app, &User::implicit(), areas).unwrap();
-	}
 }
 
 pub fn upload_request(uri: &str, name: &str, bytes: &[u8]) -> Request<Body> {
@@ -265,25 +298,33 @@ pub fn upload_request(uri: &str, name: &str, bytes: &[u8]) -> Request<Body> {
 		.unwrap()
 }
 
-/// alex (admin, sees Health) and sam (member, does not), each with a token, over the
-/// library of `three.pdf`.
+/// alex (admin), whose library holds `three.pdf`, and sam (member), whose library holds a
+/// memo, each with a token. The harness works in the library of alex.
 pub async fn household(config: Option<AuthConfig>) -> Household {
-	let api = Api::new(config).await;
+	let mut api = Api::empty(config).await;
 	api.add_user("alex", Role::Admin);
 	api.add_user("sam", Role::Member);
 	let alex = api.token("alex", "laptop", Scope::Admin);
 	let sam = api.token("sam", "phone", Scope::Write);
 	let sam_reader = api.token("sam", "reader", Scope::Read);
-	api.private("Health", &["alex"]);
-	let private = api.id("Receipt");
-	let public = api.id("Electricity Bill");
+	api.harness.as_user("sam");
+	let memo = api
+		.harness
+		.one("memo.pdf", &text_pdf(&["memo"]))
+		.await
+		.to_string();
+	api.harness.as_user("alex");
+	api.harness.ingest("three.pdf", &three_pages()).await;
+	let receipt = api.id("Receipt");
+	let bill = api.id("Electricity Bill");
 	Household {
 		api,
 		alex,
 		sam,
 		sam_reader,
-		private,
-		public,
+		receipt,
+		bill,
+		memo,
 	}
 }
 
@@ -329,100 +370,140 @@ async fn without_a_users_file_everything_is_as_before() {
 		json!({"configured": false, "users": []})
 	);
 	assert_eq!(
-		api.ok("/api/areas", As::Nobody).await,
-		json!({"private": []})
+		api.get("/api/areas", As::Nobody).await.status,
+		StatusCode::NOT_FOUND
 	);
 	assert!(!api.harness.root().join(USERS_FILE).exists());
+	assert!(
+		api.harness
+			.root()
+			.join("users/admin/library/Health")
+			.is_dir()
+	);
+	assert!(!api.harness.root().join("library").exists());
 }
 
-/// Every endpoint that answers with a document or changes one, for a document a user
-/// cannot see: it does not exist for them.
+/// Every endpoint that answers with a document or changes one, for a document of another
+/// user's library: it does not exist for them, admins included.
 #[tokio::test]
-async fn a_document_in_a_private_area_does_not_exist_for_others() {
+async fn a_document_of_another_library_does_not_exist_for_anyone_else() {
 	let house = household(None).await;
 	let api = &house.api;
-	let (p, q) = (&house.private, &house.public);
 	let sam = As::Token(&house.sam);
 	let alex = As::Token(&house.alex);
-	let reads = [
-		format!("/api/documents/{p}"),
-		format!("/api/documents/{p}/file"),
-		format!("/api/documents/{p}/pages/1"),
-	];
-	for uri in &reads {
-		assert_eq!(api.get(uri, alex).await.status, StatusCode::OK, "{uri}");
-		assert_eq!(
-			api.get(uri, sam).await.status,
-			StatusCode::NOT_FOUND,
-			"{uri}"
-		);
-	}
-	let ingest = api.harness.entries()[0].id;
-	let before = api.harness.entries().len();
-	let changes = [
-		(
-			"PATCH",
-			format!("/api/documents/{p}"),
-			json!({"title": "x"}),
-		),
-		("DELETE", format!("/api/documents/{p}"), json!({})),
-		(
-			"POST",
-			format!("/api/documents/{p}/split"),
-			json!({"groups": [[1]]}),
-		),
-		(
-			"POST",
-			format!("/api/documents/{p}/rotate"),
-			json!({"pages": [1], "degrees": 90}),
-		),
-		(
-			"POST",
-			format!("/api/documents/{p}/delete-pages"),
-			json!({"pages": [1]}),
-		),
-		("POST", format!("/api/documents/{p}/reanalyze"), json!({})),
-		("POST", format!("/api/documents/{p}/reread"), json!({})),
-		("POST", "/api/merge".into(), json!({"ids": [q, p]})),
-		("POST", format!("/api/activity/{ingest}/undo"), json!({})),
-	];
-	for (method, uri, body) in &changes {
-		let answer = api.call(method, uri, body.clone(), sam).await;
-		assert_eq!(
-			answer.status,
-			StatusCode::NOT_FOUND,
-			"{method} {uri}: {:?}",
-			answer.json()
-		);
-	}
-	let replace = api
-		.send(
-			upload_request(
-				&format!("/api/documents/{p}/replace"),
-				"x.pdf",
-				&text_pdf(&["x"]),
+	let alex_ingest = api.harness.entries()[0].id;
+	let sam_entries = api
+		.harness
+		.server
+		.tenant("sam")
+		.unwrap()
+		.journal()
+		.entries()
+		.unwrap();
+	let sam_ingest = sam_entries[0].id;
+	for (owner, mine, theirs, ingest) in [
+		(alex, &house.receipt, &house.memo, sam_ingest),
+		(sam, &house.memo, &house.receipt, alex_ingest),
+	] {
+		let reads = [
+			format!("/api/documents/{theirs}"),
+			format!("/api/documents/{theirs}/file"),
+			format!("/api/documents/{theirs}/pages/1"),
+		];
+		for uri in &reads {
+			assert_eq!(
+				api.get(uri, owner).await.status,
+				StatusCode::NOT_FOUND,
+				"{uri}"
+			);
+			let own = uri.replace(theirs.as_str(), mine);
+			assert_eq!(api.get(&own, owner).await.status, StatusCode::OK, "{own}");
+		}
+		let changes = [
+			(
+				"PATCH",
+				format!("/api/documents/{theirs}"),
+				json!({"title": "x"}),
 			),
-			sam,
-		)
-		.await;
-	assert_eq!(replace.status, StatusCode::NOT_FOUND);
+			("DELETE", format!("/api/documents/{theirs}"), json!({})),
+			(
+				"POST",
+				format!("/api/documents/{theirs}/split"),
+				json!({"groups": [[1]]}),
+			),
+			(
+				"POST",
+				format!("/api/documents/{theirs}/rotate"),
+				json!({"pages": [1], "degrees": 90}),
+			),
+			(
+				"POST",
+				format!("/api/documents/{theirs}/delete-pages"),
+				json!({"pages": [1]}),
+			),
+			(
+				"POST",
+				format!("/api/documents/{theirs}/reanalyze"),
+				json!({}),
+			),
+			("POST", format!("/api/documents/{theirs}/reread"), json!({})),
+			(
+				"POST",
+				format!("/api/documents/{mine}/not-duplicate"),
+				json!({"of": theirs}),
+			),
+			("POST", "/api/merge".into(), json!({"ids": [mine, theirs]})),
+			("POST", format!("/api/activity/{ingest}/undo"), json!({})),
+		];
+		for (method, uri, body) in &changes {
+			let answer = api.call(method, uri, body.clone(), owner).await;
+			assert_eq!(
+				answer.status,
+				StatusCode::NOT_FOUND,
+				"{method} {uri}: {:?}",
+				answer.json()
+			);
+		}
+		let replace = api
+			.send(
+				upload_request(
+					&format!("/api/documents/{theirs}/replace"),
+					"x.pdf",
+					&text_pdf(&["x"]),
+				),
+				owner,
+			)
+			.await;
+		assert_eq!(replace.status, StatusCode::NOT_FOUND);
+		let activity = api.ok("/api/activity", owner).await;
+		assert!(
+			!activity.to_string().contains(&ingest.to_string()),
+			"{activity}"
+		);
+	}
 
-	assert_eq!(api.titles(sam).await, ["Electricity Bill"]);
-	assert_eq!(api.titles(alex).await.len(), 2);
-	let searched = api.ok("/api/search?q=pharmacy", sam).await;
-	assert_eq!(searched["total"], 0);
+	assert_eq!(api.titles(sam).await, ["Memo"]);
+	let mut alex_titles = api.titles(alex).await;
+	alex_titles.sort();
+	assert_eq!(alex_titles, ["Electricity Bill", "Receipt"]);
+	assert_eq!(api.ok("/api/search?q=pharmacy", sam).await["total"], 0);
+	assert_eq!(api.ok("/api/search?q=memo", alex).await["total"], 0);
 	let facets = api.ok("/api/facets", sam).await;
-	assert_eq!(facets["areas"], json!([{"value": "Housing", "count": 1}]));
+	assert_eq!(facets["areas"], json!([{"value": "Work", "count": 1}]));
 	assert!(!facets.to_string().contains("Sakura"));
+	let facets = api.ok("/api/facets", alex).await;
+	assert!(!facets.to_string().contains("Work"), "{facets}");
 	let activity = api.ok("/api/activity", sam).await;
 	assert!(!activity.to_string().contains("Health"), "{activity}");
-	assert!(activity.as_array().unwrap().is_empty(), "{activity}");
+	assert_eq!(activity.as_array().unwrap().len(), 1, "{activity}");
 	let seen = api.ok("/api/activity", alex).await;
 	assert!(seen.to_string().contains("Health"));
+	assert!(!seen.to_string().contains("memo.pdf"), "{seen}");
 
 	assert_eq!(api.harness.documents().len(), 2);
-	assert_eq!(api.harness.entries().len(), before);
-	assert_eq!(api.get(&reads[0], alex).await.status, StatusCode::OK);
+	let sam_library = api.harness.server.tenant("sam").unwrap();
+	assert_eq!(sam_library.library.sidecars().unwrap().len(), 1);
+	assert_eq!(sam_library.journal().entries().unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -448,15 +529,15 @@ async fn requests_need_a_known_user_once_there_is_a_users_file() {
 	assert_eq!(me["name"], "sam");
 	assert_eq!(me["role"], "member");
 	assert_eq!(me["via"], "token");
-	assert_eq!(me["areas"], json!(["Housing"]));
+	assert_eq!(me["areas"], json!(["Work"]));
 	assert_eq!(me["users"], true);
 
 	let reader = As::Token(&house.sam_reader);
-	assert_eq!(api.titles(reader).await, ["Electricity Bill"]);
+	assert_eq!(api.titles(reader).await, ["Memo"]);
 	let refused = api
 		.call(
 			"PATCH",
-			&format!("/api/documents/{}", house.public),
+			&format!("/api/documents/{}", house.memo),
 			json!({"title": "x"}),
 			reader,
 		)
@@ -464,7 +545,7 @@ async fn requests_need_a_known_user_once_there_is_a_users_file() {
 	assert_eq!(refused.status, StatusCode::FORBIDDEN);
 
 	let sam = As::Token(&house.sam);
-	for uri in ["/api/users", "/api/areas"] {
+	for uri in ["/api/users", "/api/scanners/hosts"] {
 		assert_eq!(
 			api.get(uri, sam).await.status,
 			StatusCode::FORBIDDEN,
@@ -650,13 +731,13 @@ async fn the_first_admin_cannot_lock_the_web_out() {
 }
 
 #[tokio::test]
-async fn the_model_files_into_a_private_area_only_for_its_members() {
+async fn an_upload_goes_to_the_inbox_of_its_uploader_and_is_filed_in_their_library() {
 	let house = household(None).await;
 	let api = &house.api;
-	api.private("Work", &["alex"]);
-	for (who, name, area) in [
-		(&house.sam, "memo-sam.pdf", "Unsorted"),
-		(&house.alex, "memo-alex.pdf", "Work"),
+	let server = &api.harness.server;
+	for (who, user, name) in [
+		(&house.sam, "sam", "memo-sam.pdf"),
+		(&house.alex, "alex", "memo-alex.pdf"),
 	] {
 		let uploaded = api
 			.send(
@@ -665,28 +746,39 @@ async fn the_model_files_into_a_private_area_only_for_its_members() {
 			)
 			.await;
 		assert_eq!(uploaded.status, StatusCode::OK);
-		let outcome = pipeline::ingest(&api.harness.app, std::path::Path::new(name))
+		let library = server.tenant(user).unwrap();
+		assert_eq!(crate::common::names(&library.library.inbox()), [name]);
+		let outcome = pipeline::ingest(&library, std::path::Path::new(name))
 			.await
 			.unwrap();
-		let Outcome::Filed { documents, .. } = outcome else {
+		let Outcome::Filed { entry, documents } = outcome else {
 			panic!("{outcome:?}");
 		};
-		assert!(documents[0].1.starts_with(area), "{name}: {documents:?}");
+		assert!(documents[0].1.starts_with("Work"), "{name}: {documents:?}");
+		let filed = library.journal().entries().unwrap();
+		let ingest = filed.iter().find(|e| e.id == entry).unwrap();
+		assert_eq!(ingest.on_behalf_of.as_deref(), Some(user));
 	}
-	let entries = api.harness.entries();
-	let ingests: Vec<_> = entries.iter().filter(|e| e.actor == "agent").collect();
-	assert_eq!(
-		ingests.last().unwrap().on_behalf_of.as_deref(),
-		Some("alex")
+	assert_eq!(api.titles(As::Token(&house.sam)).await.len(), 2);
+	assert_eq!(api.titles(As::Token(&house.alex)).await.len(), 3);
+	let sam = server.tenant("sam").unwrap();
+	assert!(
+		sam.library
+			.sidecars()
+			.unwrap()
+			.iter()
+			.all(|(_, s)| s.title == "Memo")
 	);
-	assert_eq!(
-		ingests[ingests.len() - 2].on_behalf_of.as_deref(),
-		Some("sam")
+	assert!(
+		api.harness
+			.documents()
+			.iter()
+			.all(|(_, sidecar)| !sidecar.sources[0].original_name.contains("sam"))
 	);
 }
 
 #[tokio::test]
-async fn members_undo_their_own_changes_and_merge_within_one_audience() {
+async fn everyone_undoes_what_is_in_their_own_library_only() {
 	let house = household(None).await;
 	let api = &house.api;
 	let sam = As::Token(&house.sam);
@@ -694,46 +786,25 @@ async fn members_undo_their_own_changes_and_merge_within_one_audience() {
 	let edited = api
 		.call(
 			"PATCH",
-			&format!("/api/documents/{}", house.public),
-			json!({"title": "Power"}),
-			alex,
+			&format!("/api/documents/{}", house.memo),
+			json!({"title": "Note"}),
+			sam,
 		)
 		.await;
 	assert_eq!(edited.status, StatusCode::OK);
-	let by_alex = edited.json()["entry"].as_str().unwrap().to_string();
-	assert_eq!(api.harness.last_entry().actor, "user:alex");
+	let by_sam = edited.json()["entry"].as_str().unwrap().to_string();
 	let activity = api.ok("/api/activity", sam).await;
-	assert_eq!(activity[0]["entry"]["actor"], "user:alex");
-	assert_eq!(activity[0]["undoable"], false);
+	assert_eq!(activity[0]["entry"]["actor"], "user:sam");
+	assert_eq!(activity[0]["undoable"], true);
 	let refused = api
 		.call(
 			"POST",
-			&format!("/api/activity/{by_alex}/undo"),
-			json!({}),
-			sam,
-		)
-		.await;
-	assert_eq!(refused.status, StatusCode::FORBIDDEN);
-
-	let undone = api
-		.call(
-			"POST",
-			&format!("/api/activity/{by_alex}/undo"),
+			&format!("/api/activity/{by_sam}/undo"),
 			json!({}),
 			alex,
 		)
 		.await;
-	assert_eq!(undone.status, StatusCode::OK);
-	let edited = api
-		.call(
-			"PATCH",
-			&format!("/api/documents/{}", house.public),
-			json!({"title": "Bill"}),
-			sam,
-		)
-		.await;
-	let by_sam = edited.json()["entry"].as_str().unwrap().to_string();
-	assert_eq!(api.harness.last_entry().actor, "user:sam");
+	assert_eq!(refused.status, StatusCode::NOT_FOUND);
 	let undone = api
 		.call(
 			"POST",
@@ -743,40 +814,31 @@ async fn members_undo_their_own_changes_and_merge_within_one_audience() {
 		)
 		.await;
 	assert_eq!(undone.status, StatusCode::OK, "{:?}", undone.json());
+	assert_eq!(api.titles(sam).await, ["Memo"]);
 
-	let moved = api
-		.call(
-			"PATCH",
-			&format!("/api/documents/{}", house.public),
-			json!({"area": "Health"}),
-			sam,
-		)
-		.await;
-	assert_eq!(moved.status, StatusCode::BAD_REQUEST);
 	let merged = api
 		.call(
 			"POST",
 			"/api/merge",
-			json!({"ids": [house.public, house.private]}),
+			json!({"ids": [house.bill, house.receipt]}),
 			alex,
 		)
 		.await;
-	assert_eq!(
-		merged.status,
-		StatusCode::BAD_REQUEST,
-		"{:?}",
-		merged.json()
-	);
-	assert!(
-		merged.json()["error"]
-			.as_str()
-			.unwrap()
-			.contains("cannot be merged")
-	);
+	assert_eq!(merged.status, StatusCode::OK, "{:?}", merged.json());
+	let moved = api
+		.call(
+			"PATCH",
+			&format!("/api/documents/{}", house.memo),
+			json!({"area": "Health"}),
+			sam,
+		)
+		.await;
+	assert_eq!(moved.status, StatusCode::OK);
+	assert_eq!(api.harness.documents().len(), 1);
 }
 
 #[tokio::test]
-async fn private_areas_and_users_files_are_reloaded_and_validated() {
+async fn users_files_are_reloaded_and_validated_and_private_areas_are_gone() {
 	let house = household(None).await;
 	let api = &house.api;
 	let alex = As::Token(&house.alex);
@@ -784,29 +846,18 @@ async fn private_areas_and_users_files_are_reloaded_and_validated() {
 		.call(
 			"PUT",
 			"/api/areas",
-			json!({"private": [{"area": "Health", "members": ["nobody"]}]}),
-			alex,
-		)
-		.await;
-	assert_eq!(refused.status, StatusCode::BAD_REQUEST);
-	let set = api
-		.call(
-			"PUT",
-			"/api/areas",
 			json!({"private": [{"area": "Health", "members": ["alex", "sam"]}]}),
 			alex,
 		)
 		.await;
-	assert_eq!(set.status, StatusCode::OK, "{:?}", set.json());
-	assert_eq!(api.titles(As::Token(&house.sam)).await.len(), 2);
-
-	let areas_file = api.harness.root().join(AREAS_FILE);
+	assert_eq!(refused.status, StatusCode::NOT_FOUND);
 	std::fs::write(
-		&areas_file,
-		r#"{"private": [{"area": "Housing", "members": []}]}"#,
+		api.harness.root().join(".areas.json"),
+		r#"{"private": [{"area": "Health", "members": ["sam"]}]}"#,
 	)
 	.unwrap();
-	assert_eq!(api.titles(As::Token(&house.sam)).await, ["Receipt"]);
+	assert_eq!(api.titles(As::Token(&house.sam)).await, ["Memo"]);
+	assert_eq!(api.titles(alex).await.len(), 2);
 
 	std::fs::write(api.harness.root().join(USERS_FILE), "{ broken").unwrap();
 	let broken = api.get("/api/search", As::Token(&house.alex)).await;
@@ -898,7 +949,11 @@ async fn the_command_line_manages_users_and_prints_a_token_once() {
 	run(&["user", "token", "revoke", "alex", "scanner"]);
 	let stored = std::fs::read_to_string(root.join(USERS_FILE)).unwrap();
 	assert!(!stored.contains("scanner"));
-	let journal = std::fs::read_to_string(root.join(".journal.jsonl")).unwrap();
+	let first = std::fs::read_to_string(root.join("users/admin/.journal.jsonl")).unwrap();
+	assert_eq!(first.lines().count(), 1, "{first}");
+	assert!(first.contains(r#""actor":"user""#), "{first}");
+	assert!(!root.join(".journal.jsonl").exists());
+	let journal = std::fs::read_to_string(root.join("users/alex/.journal.jsonl")).unwrap();
 	let actors: Vec<&str> = journal
 		.lines()
 		.map(|line| {
@@ -909,67 +964,71 @@ async fn the_command_line_manages_users_and_prints_a_token_once() {
 			}
 		})
 		.collect();
-	assert_eq!(
-		actors,
-		["other", "alex", "alex", "alex", "alex"],
-		"{journal}"
-	);
+	assert_eq!(actors, ["alex", "alex", "alex", "alex"], "{journal}");
+	let nobody = std::process::Command::new(env!("CARGO_BIN_EXE_violet"))
+		.arg("--library")
+		.arg(&root)
+		.args(["search", "x"])
+		.env("VIOLET_USER", "kim")
+		.output()
+		.unwrap();
+	assert!(!nobody.status.success());
 	assert!(
-		journal
-			.lines()
-			.next()
-			.unwrap()
-			.contains(r#""actor":"user""#)
+		String::from_utf8_lossy(&nobody.stderr).contains("kim is not a user"),
+		"{}",
+		String::from_utf8_lossy(&nobody.stderr)
 	);
+	assert!(!root.join("users/kim").exists());
 }
 
 #[tokio::test]
-async fn a_near_duplicate_pair_is_listed_only_to_who_sees_both() {
-	let house = household(None).await;
-	let api = &house.api;
+async fn near_duplicates_are_found_within_one_library() {
+	let mut house = household(None).await;
 	let (alex, sam) = (As::Token(&house.alex), As::Token(&house.sam));
 	let text = "Acme memo 2022-05-06 about moving the office on Friday";
-	let shared = api.harness.one("memo.pdf", &text_pdf(&[text])).await;
-	let hidden = api
+	let api = &mut house.api;
+	api.harness.as_user("sam");
+	let sams = api.harness.one("memo (sam).pdf", &text_pdf(&[text])).await;
+	api.harness.as_user("alex");
+	let first = api.harness.one("memo.pdf", &text_pdf(&[text])).await;
+	let api = &house.api;
+	let pairs = |answer: Value| answer["pairs"].as_array().unwrap().len();
+	assert_eq!(pairs(api.ok("/api/duplicates", alex).await), 0);
+	assert_eq!(pairs(api.ok("/api/duplicates", sam).await), 0);
+	let second = api
 		.harness
 		.one("memo (2).pdf", &text_pdf(&[&format!("{text}.")]))
 		.await;
-	let pairs = |answer: Value| answer["pairs"].as_array().unwrap().len();
-	let listed = api.ok("/api/duplicates", sam).await;
+	let listed = api.ok("/api/duplicates", alex).await;
 	assert_eq!(pairs(listed.clone()), 1);
+	assert!(!listed.to_string().contains(&sams.to_string()));
 	let copy = listed["pairs"][0]
 		.as_array()
 		.unwrap()
 		.iter()
-		.find(|copy| copy["id"] == shared.to_string())
+		.find(|copy| copy["id"] == first.to_string())
 		.unwrap()
 		.clone();
-	let document = api.ok(&format!("/api/documents/{shared}"), sam).await;
+	let document = api.ok(&format!("/api/documents/{first}"), alex).await;
 	assert_eq!(copy["size"], document["size"]);
 	assert_eq!(copy["sha256"], document["sidecar"]["sha256"]);
 	assert_eq!(copy["created_at"], document["sidecar"]["created_at"]);
 	assert_eq!(copy["sources"], json!([{ "original_name": "memo.pdf" }]));
+	assert_eq!(pairs(api.ok("/api/duplicates", sam).await), 0);
+	assert_eq!(document["duplicates"], json!([second.to_string()]));
 	let patch = Patch {
 		area: Some("Health".into()),
 		..Patch::default()
 	};
-	ops::update(&api.harness.app, hidden, patch).unwrap();
-
+	ops::update(&api.harness.app, second, patch).unwrap();
 	assert_eq!(pairs(api.ok("/api/duplicates", alex).await), 1);
-	assert_eq!(pairs(api.ok("/api/duplicates", sam).await), 0);
-	let document = format!("/api/documents/{shared}");
-	assert_eq!(
-		api.ok(&document, alex).await["duplicates"],
-		json!([hidden.to_string()])
-	);
-	assert_eq!(api.ok(&document, sam).await["duplicates"], json!([]));
 	let before = api.harness.entries().len();
 	let refused = api
 		.call(
 			"POST",
-			&format!("{document}/not-duplicate"),
-			json!({"of": hidden.to_string()}),
-			sam,
+			&format!("/api/documents/{sams}/not-duplicate"),
+			json!({"of": first.to_string()}),
+			alex,
 		)
 		.await;
 	assert_eq!(refused.status, StatusCode::NOT_FOUND);
@@ -977,10 +1036,43 @@ async fn a_near_duplicate_pair_is_listed_only_to_who_sees_both() {
 	let reader = api
 		.call(
 			"POST",
-			&format!("{document}/not-duplicate"),
-			json!({"of": hidden.to_string()}),
+			&format!("/api/documents/{first}/not-duplicate"),
+			json!({"of": second.to_string()}),
 			As::Token(&house.sam_reader),
 		)
 		.await;
 	assert_eq!(reader.status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn removing_a_user_keeps_their_library_for_when_they_are_added_again() {
+	let house = household(None).await;
+	let api = &house.api;
+	let alex = As::Token(&house.alex);
+	let folder = api.harness.root().join("users/sam");
+	let removed = api.call("DELETE", "/api/users/sam", json!({}), alex).await;
+	assert_eq!(removed.status, StatusCode::OK, "{:?}", removed.json());
+	assert_eq!(
+		api.get("/api/search", As::Token(&house.sam)).await.status,
+		StatusCode::UNAUTHORIZED
+	);
+	assert_eq!(crate::common::names(&folder.join("library")), ["Work"]);
+	assert!(folder.join(".journal.jsonl").is_file());
+
+	let added = api
+		.call(
+			"POST",
+			"/api/users",
+			json!({"name": "Sam", "role": "member"}),
+			alex,
+		)
+		.await;
+	assert_eq!(added.status, StatusCode::OK, "{:?}", added.json());
+	let token = api.token("Sam", "again", Scope::Write);
+	assert_eq!(api.titles(As::Token(&token)).await, ["Memo"]);
+	assert_eq!(
+		api.ok(&format!("/api/documents/{}", house.memo), As::Token(&token))
+			.await["sidecar"]["title"],
+		"Memo"
+	);
 }

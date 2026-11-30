@@ -522,6 +522,7 @@ async fn reindex_reports_drift_with_paths_and_fails_without_changing_files() {
 	std::fs::write(library.join("Unsorted/Undated/loose.pdf"), b"x").unwrap();
 	let before = tree(&library);
 	let root = harness.root();
+	drop(harness.server);
 	drop(harness.app);
 
 	let output = std::process::Command::new(env!("CARGO_BIN_EXE_violet"))
@@ -747,12 +748,5 @@ async fn the_parts_of_one_scan_are_not_near_duplicates() {
 	for part in parts {
 		assert!(duplicates(&harness, part).is_empty());
 	}
-	assert!(
-		harness
-			.app
-			.index()
-			.duplicates(&violet_core::Viewer::everything())
-			.unwrap()
-			.is_empty()
-	);
+	assert!(harness.app.index().duplicates().unwrap().is_empty());
 }

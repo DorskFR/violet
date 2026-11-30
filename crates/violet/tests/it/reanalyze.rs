@@ -233,7 +233,7 @@ async fn a_change_made_while_the_model_works_wins() {
 async fn reading_again_over_http() {
 	let fake = leaflet_fake().await;
 	let (harness, id, _) = filed(&fake).await;
-	let router = violet::http::router(harness.app.clone());
+	let router = violet::http::router(harness.server.clone());
 	let post = |uri: String| {
 		let router = router.clone();
 		async move {

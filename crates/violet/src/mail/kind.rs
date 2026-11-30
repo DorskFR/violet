@@ -4,12 +4,11 @@
 use violet_core::{Index, MailStatus};
 
 use super::{Mailbox, Options};
-use crate::auth::User;
+use crate::Result;
 use crate::connectors::{
 	BoxFuture, Choice, ConnectorConfig, Counts, KindView, OptionInput, OptionSpec, Report, Run,
 	Runner,
 };
-use crate::{App, Result};
 
 pub const KIND: &str = "imap";
 const SCHEDULE: &str = "every 10m";
@@ -168,13 +167,6 @@ pub fn mailbox(config: &ConnectorConfig, siblings: Vec<String>) -> anyhow::Resul
 		rules: options.rules,
 		siblings,
 	})
-}
-
-/// The mailboxes `user` sees, by name; none while connectors are not running.
-pub fn mailboxes_of(app: &App, user: &User) -> Vec<String> {
-	app.connectors()
-		.map(|connectors| connectors.names_of(KIND, user))
-		.unwrap_or_default()
 }
 
 pub struct Imap;

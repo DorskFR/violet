@@ -5,26 +5,47 @@ use std::path::{Component, Path, PathBuf};
 
 use uuid::Uuid;
 
-/// A library root:
+/// The root of a server and the library of each user in it:
 ///
 /// ```text
-/// <root>/inbox/                 files dropped here are ingested
-/// <root>/library/<Area>/<YYYY>/<YYYY-MM-DD> <Issuer> <Title>.pdf
-/// <root>/library/.../<same stem>.json   sidecar
-/// <root>/.originals/<sha256>.<ext>      inputs replaced by a split, merge or delete, for undo
-/// <root>/.originals/<sha256>.sidecar.json   their sidecars; older ones `<sha256>.sidecar.<n>.json`
-/// <root>/.journal.jsonl                 one Entry per line, append-only
-/// <root>/.index.sqlite                  index, jobs; rebuildable from sidecars except jobs
-/// <root>/.connectors.sqlite            what connectors saved to sign in with, and their last runs
+/// <root>/.users.json                    users, credentials, tokens
+/// <root>/.sessions.sqlite               login sessions
 /// <root>/.scanners.json                the SANE daemons an admin lets violet scan from
 /// <root>/.passkeys.key                  the key of decoy passkeys, so they survive restarts
 /// <root>/.setup-token                   creates the first admin; gone once there is one
-/// <root>/.pending.json                  the change in progress, rolled back if it never finished
-/// <root>/.lock                          locked by the one process that may change the library
+/// <root>/.lock                          locked by the one process that may change the libraries
+/// <root>/users/<name>/                  the library of one user (`name` in lower case), below
+///
+/// <library>/inbox/                      files dropped here are ingested
+/// <library>/library/<Area>/<YYYY>/<YYYY-MM-DD> <Issuer> <Title>.pdf
+/// <library>/library/.../<same stem>.json   sidecar
+/// <library>/.originals/<sha256>.<ext>   inputs replaced by a split, merge or delete, for undo
+/// <library>/.originals/<sha256>.sidecar.json   their sidecars; older ones `<sha256>.sidecar.<n>.json`
+/// <library>/.journal.jsonl              one Entry per line, append-only
+/// <library>/.index.sqlite               index, jobs; rebuildable from sidecars except jobs
+/// <library>/.connectors.sqlite          the connectors of the user, and their last runs
+/// <library>/.pending.json               the change in progress, rolled back if it never finished
 /// ```
+///
+/// A user removed keeps their folder. Paths in the index, the journal and `.pending.json` are
+/// relative to the library, so a library can move as a whole.
 #[derive(Debug, Clone)]
 pub struct Library {
 	root: PathBuf,
+}
+
+/// Takes the exclusive lock of `<root>/.lock`, held until the returned file is closed.
+pub fn lock(root: &Path) -> crate::Result<fs::File> {
+	let file = fs::OpenOptions::new()
+		.create(true)
+		.truncate(false)
+		.write(true)
+		.open(root.join(".lock"))?;
+	match file.try_lock() {
+		Ok(()) => Ok(file),
+		Err(fs::TryLockError::WouldBlock) => Err(crate::Error::Locked(root.display().to_string())),
+		Err(fs::TryLockError::Error(error)) => Err(error.into()),
+	}
 }
 
 /// What a walk of `library/` found.
@@ -73,18 +94,7 @@ impl Library {
 	/// Takes the exclusive lock that every process changing the library holds while it runs;
 	/// it is released when the returned file is closed.
 	pub fn lock(&self) -> crate::Result<fs::File> {
-		let file = fs::OpenOptions::new()
-			.create(true)
-			.truncate(false)
-			.write(true)
-			.open(self.root.join(".lock"))?;
-		match file.try_lock() {
-			Ok(()) => Ok(file),
-			Err(fs::TryLockError::WouldBlock) => {
-				Err(crate::Error::Locked(self.root.display().to_string()))
-			}
-			Err(fs::TryLockError::Error(error)) => Err(error.into()),
-		}
+		lock(&self.root)
 	}
 	/// Sidecar path for a document path: its extension replaced by `.json`, or `.json` added to
 	/// a name without one.

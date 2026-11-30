@@ -39,8 +39,7 @@
 		scheduleText,
 		WEEKDAYS,
 	} from '#lib/connectors';
-	import { session } from '#lib/session.svelte.ts';
-	import { isAdmin, parseNames } from '#lib/users';
+	import { parseNames } from '#lib/users';
 
 	const POLL_MS = 5000;
 	const uid = $props.id();
@@ -49,7 +48,6 @@
 	let failure = $state('');
 	let kinds = $state<ConnectorKind[]>([]);
 	let knownAreas = $state<string[]>([]);
-	let owners = $state<string[]>([]);
 	let starting = $state<string[]>([]);
 	let connecting = $state<string[]>([]);
 	let refetching = $state<number[]>([]);
@@ -69,7 +67,6 @@
 	let editing = $state<Connector | null>(null);
 	let name = $state('');
 	let kindName = $state('');
-	let owner = $state('');
 	let username = $state('');
 	let password = $state('');
 	let schedule = $state<ScheduleParts>(scheduleParts(''));
@@ -85,7 +82,6 @@
 
 	const kind = $derived(kinds.find((k) => k.kind === kindName));
 	const kindChoices = $derived(kinds.map((k) => ({ value: k.kind, label: k.label })));
-	const ownerChoices = $derived(owners.map((name) => ({ value: name, label: name })));
 	const kindLabel = (kind: string) => kinds.find((k) => k.kind === kind)?.label ?? kind;
 	const signsIn = (kind: string) => kinds.find((k) => k.kind === kind)?.signs_in ?? true;
 
@@ -109,14 +105,6 @@
 		} catch {
 			knownAreas = [];
 		}
-		try {
-			owners =
-				isAdmin(session.me) && session.me?.users
-					? (await api.users()).users.map((u) => u.name)
-					: [];
-		} catch {
-			owners = [];
-		}
 	}
 
 	$effect(() => {
@@ -133,7 +121,6 @@
 		name = connector?.name ?? '';
 		kindName = connector?.kind ?? kinds[0]?.kind ?? '';
 		const picked = kinds.find((k) => k.kind === kindName);
-		owner = connector?.owner ?? session.me?.name ?? '';
 		username = connector?.username ?? '';
 		password = '';
 		schedule = scheduleParts(connector?.schedule ?? picked?.schedule ?? '');
@@ -181,7 +168,6 @@
 			area: area.trim() || null,
 			tags: parseNames(tags),
 			options: kind ? optionsOf(kind, options) : (editing?.options ?? {}),
-			...(owners.length > 0 && owner ? { owner } : {}),
 		};
 		formBusy = true;
 		formFailure = '';
@@ -306,8 +292,7 @@
 	</SectionHeader>
 	<Text as="p" tone="muted" size="sm">
 		Connectors bring new documents into the inbox on a schedule, from a website they sign in to or
-		from a mailbox. The documents of a connector are filed for its owner. The mails a mailbox took
-		are listed on the status page.
+		from a mailbox, into your own library. The mails a mailbox took are listed on the status page.
 	</Text>
 	{#if failure && !status}
 		<Text as="p" tone="danger" size="sm" role="alert">{failure}</Text>
@@ -322,9 +307,6 @@
 								<Badge size="xs" tone="muted">{kindLabel(connector.kind)}</Badge>
 								{#if signsIn(connector.kind)}
 									<Badge size="xs" tone={authTone[connector.auth]}>{AUTH_LABEL[connector.auth]}</Badge>
-								{/if}
-								{#if connector.owner && connector.owner !== session.me?.name}
-									<Badge size="xs" tone="muted">of {connector.owner}</Badge>
 								{/if}
 							</div>
 							<Text tone="muted" size="sm" wrap="anywhere">
@@ -556,15 +538,6 @@
 						options={kindChoices}
 						onchange={(e) => pickKind(e.currentTarget.value)}
 					/>
-				</Field>
-			{/if}
-			{#if owners.length > 0}
-				<Field
-					label="Owner"
-					for="{uid}-owner"
-					hint="Its documents are filed for this user, who sees and manages it too."
-				>
-					<Select id="{uid}-owner" bind:value={owner} options={ownerChoices} />
 				</Field>
 			{/if}
 			<Field

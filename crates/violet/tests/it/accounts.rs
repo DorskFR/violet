@@ -36,6 +36,8 @@ pub async fn accounts(mode: LoginMode) -> Api {
 	api.add_user("sam", Role::Member);
 	api.set_password("alex", ALEX);
 	api.set_password("sam", SAM);
+	api.fill("alex").await;
+	api.fill("sam").await;
 	api
 }
 
@@ -302,7 +304,7 @@ async fn a_password_login_opens_a_new_session_each_time() {
 async fn a_cookie_request_that_changes_something_needs_the_csrf_token_and_an_origin() {
 	let api = accounts(LoginMode::Required).await;
 	let browser = api.signed_in("sam", SAM).await;
-	let id = api.id("Electricity Bill");
+	let id = api.id_in("sam", "Electricity Bill");
 	let uri = format!("/api/documents/{id}");
 	let cookie = format!("__Host-violet_session={}", browser.cookie);
 	let patch = |headers: Vec<(&'static str, String)>| {
@@ -365,7 +367,7 @@ async fn a_cookie_request_that_changes_something_needs_the_csrf_token_and_an_ori
 		let answer = api.send(patch(headers), As::Nobody).await;
 		assert_eq!(answer.status, status, "{case}: {:?}", answer.json());
 	}
-	assert_eq!(api.harness.last_entry().actor, "user:sam");
+	assert_eq!(api.last_entry_of("sam").actor, "user:sam");
 	assert_eq!(
 		api.get(&uri, As::Cookie(&browser)).await.status,
 		StatusCode::OK,
@@ -497,7 +499,7 @@ async fn sessions_end_when_the_credential_they_were_opened_with_changes() {
 	assert_eq!(
 		api.call(
 			"PATCH",
-			&format!("/api/documents/{}", api.id("Electricity Bill")),
+			&format!("/api/documents/{}", api.id_in("sam", "Electricity Bill")),
 			json!({"title": "Power"}),
 			As::Browser(&renewed),
 		)
@@ -506,7 +508,7 @@ async fn sessions_end_when_the_credential_they_were_opened_with_changes() {
 		StatusCode::OK,
 		"the CSRF token carries over"
 	);
-	assert_eq!(api.harness.last_entry().actor, "user:sam");
+	assert_eq!(api.last_entry_of("sam").actor, "user:sam");
 	let summaries: Vec<String> = api
 		.harness
 		.entries()
@@ -641,7 +643,7 @@ async fn passkeys_are_listed_renamed_and_removed_but_never_the_last_credential()
 	let renamed = rename("phone", "Alex's phone").await;
 	assert_eq!(renamed.status, StatusCode::OK, "{:?}", renamed.json());
 	assert_eq!(
-		api.harness.last_entry().summary,
+		api.last_entry_of("alex").summary,
 		"Renamed passkey phone of alex to Alex's phone"
 	);
 	assert_eq!(

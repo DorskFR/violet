@@ -11,7 +11,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use violet_core::{
 	Action, DatePrecision, DuplicateCopy, Entry, Fact, Index, Job, JobQueue, JobState, Library,
-	PageText, Pending, Sidecar, Source, Step, Viewer, hash, naming,
+	PageText, Pending, Sidecar, Source, Step, hash, naming,
 };
 use violet_model::{parse_amount, read_document_date};
 
@@ -28,7 +28,7 @@ pub struct DocumentView {
 	pub path: PathBuf,
 	pub size: u64,
 	pub sidecar: Sidecar,
-	/// The near-duplicates of the document that the viewer sees.
+	/// The near-duplicates of the document.
 	pub duplicates: Vec<Uuid>,
 }
 
@@ -49,14 +49,13 @@ pub struct SplitResult {
 fn changed(
 	app: &App,
 	index: &Index,
-	viewer: &Viewer,
 	entry: &Entry,
 	path: PathBuf,
 	sidecar: Sidecar,
 ) -> Result<Changed<DocumentView>> {
 	Ok(Changed {
 		entry: Some(entry.id),
-		result: view(&app.library, index, viewer, path, sidecar)?,
+		result: view(&app.library, index, path, sidecar)?,
 	})
 }
 
@@ -265,10 +264,10 @@ impl<'a> Change<'a> {
 		Ok(target)
 	}
 
-	/// Writes the settings file `file` at the library root, or sets it aside when `bytes` is
+	/// Writes the settings file `file` of the server, or sets it aside when `bytes` is
 	/// none; what it held before goes to `.originals/`, whose name is returned.
 	pub fn settings(&mut self, file: &str, bytes: Option<&[u8]>) -> Result<Option<String>> {
-		let path = settings_path(&self.app.library, file)?;
+		let path = settings_path(self.app, file)?;
 		let original = match fs::read(&path) {
 			Ok(current) => Some(stash_settings(&self.app.library, file, &current)?),
 			Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
@@ -311,12 +310,16 @@ impl<'a> Change<'a> {
 	}
 }
 
-/// A settings file at the library root; only the known ones.
-fn settings_path(library: &Library, file: &str) -> Result<PathBuf> {
-	if ![auth::USERS_FILE, auth::AREAS_FILE].contains(&file) {
+fn known_settings(file: &str) -> bool {
+	file == auth::USERS_FILE
+}
+
+/// A settings file of the server, next to the libraries; only the known ones.
+fn settings_path(app: &App, file: &str) -> Result<PathBuf> {
+	if !known_settings(file) {
 		return Err(Error::Conflict(format!("{file} is not a settings file")));
 	}
-	Ok(library.root().join(file))
+	Ok(app.auth.root().join(file))
 }
 
 /// Keeps a version of a settings file in `.originals/` as `<sha256>.<file>`.
@@ -332,8 +335,9 @@ fn stash_settings(library: &Library, file: &str, bytes: &[u8]) -> Result<String>
 }
 
 /// Puts a settings file back as `original` left it, or sets it aside when it did not exist.
-fn restore_settings(library: &Library, file: &str, original: Option<&str>) -> Result<()> {
-	let path = settings_path(library, file)?;
+fn restore_settings(app: &App, file: &str, original: Option<&str>) -> Result<()> {
+	let library = &app.library;
+	let path = settings_path(app, file)?;
 	match original {
 		Some(original) => write_atomic(&path, &original_bytes(library, original)?),
 		None => match fs::read(&path) {
@@ -414,7 +418,7 @@ fn roll_back(app: &App, index: &mut Index, step: &Step) -> Result<()> {
 			index.upsert(from, before)?;
 		}
 		Step::Settings { file, original } => {
-			restore_settings(library, file, original.as_deref())?;
+			restore_settings(app, file, original.as_deref())?;
 		}
 	}
 	Ok(())
@@ -430,10 +434,10 @@ pub fn recover(app: &App) -> Result<bool> {
 	Ok(true)
 }
 
-/// A document the viewer may see; the others do not exist for them.
-fn load(index: &Index, id: Uuid, by: &User) -> Result<(PathBuf, Sidecar)> {
+/// A document of this library; the documents of other libraries do not exist here.
+fn load(index: &Index, id: Uuid) -> Result<(PathBuf, Sidecar)> {
 	index
-		.get_visible(id, &by.viewer)?
+		.get(id)?
 		.ok_or_else(|| Error::NotFound(format!("document {id}")))
 }
 
@@ -441,24 +445,9 @@ fn local(app: &App) -> Result<User> {
 	app.auth.local()
 }
 
-/// Refuses filing into an area the user cannot see.
-fn visible_area(by: &User, area: &str) -> Result<()> {
-	if by.viewer.sees(area) {
-		Ok(())
-	} else {
-		Err(Error::Invalid(format!("{area} is a private area")))
-	}
-}
-
-fn view(
-	library: &Library,
-	index: &Index,
-	viewer: &Viewer,
-	path: PathBuf,
-	sidecar: Sidecar,
-) -> Result<DocumentView> {
+fn view(library: &Library, index: &Index, path: PathBuf, sidecar: Sidecar) -> Result<DocumentView> {
 	let size = fs::metadata(library.library_dir().join(&path))?.len();
-	let duplicates = index.duplicates_of(sidecar.id, viewer)?;
+	let duplicates = index.duplicates_of(sidecar.id)?;
 	Ok(DocumentView {
 		path,
 		size,
@@ -573,22 +562,14 @@ fn clean_facts(facts: Vec<Fact>) -> Result<Vec<Fact>> {
 }
 
 pub fn document(app: &App, id: Uuid) -> Result<DocumentView> {
-	document_as(app, &local(app)?, id)
-}
-
-pub fn document_as(app: &App, by: &User, id: Uuid) -> Result<DocumentView> {
 	let index = app.index();
-	let (path, sidecar) = load(&index, id, by)?;
-	view(&app.library, &index, &by.viewer, path, sidecar)
+	let (path, sidecar) = load(&index, id)?;
+	view(&app.library, &index, path, sidecar)
 }
 
 /// Absolute path, library-relative path and sidecar of a document.
 pub fn document_file(app: &App, id: Uuid) -> Result<(PathBuf, PathBuf, Sidecar)> {
-	document_file_as(app, &local(app)?, id)
-}
-
-pub fn document_file_as(app: &App, by: &User, id: Uuid) -> Result<(PathBuf, PathBuf, Sidecar)> {
-	let (path, sidecar) = load(&app.index(), id, by)?;
+	let (path, sidecar) = load(&app.index(), id)?;
 	let absolute = app.library.library_dir().join(&path);
 	if !absolute.is_file() {
 		return Err(Error::NotFound(format!("file of document {id}")));
@@ -600,12 +581,11 @@ pub fn document_file_as(app: &App, by: &User, id: Uuid) -> Result<(PathBuf, Path
 /// file.
 pub fn page_png(
 	app: &App,
-	by: &User,
 	id: Uuid,
 	page: u32,
 	width: u32,
 ) -> Result<(std::sync::Arc<Vec<u8>>, String)> {
-	let (absolute, path, sidecar) = document_file_as(app, by, id)?;
+	let (absolute, path, sidecar) = document_file(app, id)?;
 	if extension_of(&path) != "pdf" {
 		return Err(Error::NotFound(format!(
 			"document {id} has no pages to show"
@@ -645,14 +625,13 @@ pub fn update(app: &App, id: Uuid, patch: Patch) -> Result<Changed<DocumentView>
 
 pub fn update_as(app: &App, by: &User, id: Uuid, patch: Patch) -> Result<Changed<DocumentView>> {
 	let mut index = app.index();
-	let (from, before) = load(&index, id, by)?;
+	let (from, before) = load(&index, id)?;
 	let mut sidecar = before.clone();
 	if let Some(title) = &patch.title {
 		sidecar.title = required("title", title)?;
 	}
 	if let Some(area) = &patch.area {
 		sidecar.area = required("area", area)?;
-		visible_area(by, &sidecar.area)?;
 	}
 	if let Some(doc_type) = &patch.doc_type {
 		sidecar.doc_type = required("doc_type", doc_type)?;
@@ -682,7 +661,7 @@ pub fn update_as(app: &App, by: &User, id: Uuid, patch: Patch) -> Result<Changed
 	if sidecar == before {
 		return Ok(Changed {
 			entry: None,
-			result: view(&app.library, &index, &by.viewer, from, sidecar)?,
+			result: view(&app.library, &index, from, sidecar)?,
 		});
 	}
 	sidecar.confidence = 1.0;
@@ -697,7 +676,6 @@ pub fn update_as(app: &App, by: &User, id: Uuid, patch: Patch) -> Result<Changed
 	store_metadata(
 		app,
 		&mut index,
-		&by.viewer,
 		&by.actor(),
 		(from, before),
 		sidecar,
@@ -709,7 +687,6 @@ pub fn update_as(app: &App, by: &User, id: Uuid, patch: Patch) -> Result<Changed
 fn store_metadata(
 	app: &App,
 	index: &mut Index,
-	viewer: &Viewer,
 	actor: &Actor,
 	(from, before): (PathBuf, Sidecar),
 	sidecar: Sidecar,
@@ -727,7 +704,7 @@ fn store_metadata(
 		before: Box::new(before),
 	};
 	let entry = change.commit(actor, action, summary)?;
-	changed(app, index, viewer, &entry, to, sidecar)
+	changed(app, index, &entry, to, sidecar)
 }
 
 /// Replaces the metadata of a document with what a new analysis of its text decided.
@@ -747,10 +724,7 @@ pub fn apply_analysis_as(
 	mut sidecar: Sidecar,
 ) -> Result<Changed<DocumentView>> {
 	let mut index = app.index();
-	let (from, before) = load(&index, analysed.id, by)?;
-	if !by.viewer.sees(&sidecar.area) {
-		sidecar.area.clone_from(&before.area);
-	}
+	let (from, before) = load(&index, analysed.id)?;
 	if before != *analysed {
 		return Err(Error::Conflict(format!(
 			"{} changed while it was read again",
@@ -760,7 +734,7 @@ pub fn apply_analysis_as(
 	if sidecar == before {
 		return Ok(Changed {
 			entry: None,
-			result: view(&app.library, &index, &by.viewer, from, sidecar)?,
+			result: view(&app.library, &index, from, sidecar)?,
 		});
 	}
 	sidecar.updated_at = now();
@@ -774,7 +748,6 @@ pub fn apply_analysis_as(
 	store_metadata(
 		app,
 		&mut index,
-		&by.viewer,
 		&by.agent(),
 		(from, before),
 		sidecar,
@@ -816,16 +789,13 @@ pub fn refile_as(
 	replaced_by: Option<&str>,
 ) -> Result<Changed<DocumentView>> {
 	let mut index = app.index();
-	load(&index, analysed.id, by)?;
+	load(&index, analysed.id)?;
 	let (from, before) = unchanged(app, &index, analysed.id)?;
 	if before != *analysed {
 		return Err(Error::Conflict(format!(
 			"{} changed while it was read again",
 			from.display()
 		)));
-	}
-	if !by.viewer.sees(&sidecar.area) {
-		sidecar.area.clone_from(&before.area);
 	}
 	let actor = if replaced_by.is_some() {
 		by.actor()
@@ -849,19 +819,11 @@ pub fn refile_as(
 		if sidecar == before {
 			return Ok(Changed {
 				entry: None,
-				result: view(&app.library, &index, &by.viewer, from, sidecar)?,
+				result: view(&app.library, &index, from, sidecar)?,
 			});
 		}
 		sidecar.updated_at = now();
-		return store_metadata(
-			app,
-			&mut index,
-			&by.viewer,
-			actor,
-			(from, before),
-			sidecar,
-			describe,
-		);
+		return store_metadata(app, &mut index, actor, (from, before), sidecar, describe);
 	}
 	sidecar.updated_at = now();
 	let mut change = Change::begin(app, &mut index)?;
@@ -877,7 +839,7 @@ pub fn refile_as(
 		before: Box::new(before),
 	};
 	let entry = change.commit(actor, action, summary)?;
-	changed(app, &index, &by.viewer, &entry, to, sidecar)
+	changed(app, &index, &entry, to, sidecar)
 }
 
 /// The sources of a document made of the pages `keep` (1-based, in order) of `parent`, which
@@ -970,7 +932,7 @@ pub fn split_as(
 	groups: &[Vec<u32>],
 ) -> Result<Changed<SplitResult>> {
 	let mut index = app.index();
-	let (from, parent) = load(&index, id, by)?;
+	let (from, parent) = load(&index, id)?;
 	require_pdf(&from)?;
 	if groups.is_empty() {
 		return Err(Error::Invalid("groups must not be empty".into()));
@@ -1027,7 +989,7 @@ fn edit_pages(
 	edit: impl FnOnce(&[u8], &mut Sidecar) -> Result<Vec<u8>>,
 ) -> Result<Changed<DocumentView>> {
 	let mut index = app.index();
-	let (path, mut sidecar) = load(&index, id, by)?;
+	let (path, mut sidecar) = load(&index, id)?;
 	require_pdf(&path)?;
 	let bytes = fs::read(app.library.library_dir().join(&path))?;
 	let before = sidecar.clone();
@@ -1044,7 +1006,7 @@ fn edit_pages(
 		detail,
 	};
 	let entry = change.commit(by.actor(), action, summary)?;
-	changed(app, &index, &by.viewer, &entry, path, sidecar)
+	changed(app, &index, &entry, path, sidecar)
 }
 
 pub fn rotate(app: &App, id: Uuid, pages: &[u32], degrees: i32) -> Result<Changed<DocumentView>> {
@@ -1102,7 +1064,7 @@ pub fn delete(app: &App, id: Uuid) -> Result<Uuid> {
 
 pub fn delete_as(app: &App, by: &User, id: Uuid) -> Result<Uuid> {
 	let mut index = app.index();
-	let (path, sidecar) = load(&index, id, by)?;
+	let (path, sidecar) = load(&index, id)?;
 	let mut change = Change::begin(app, &mut index)?;
 	let original = change.remove(&path, &sidecar)?;
 	let summary = format!("Deleted {}", path.display());
@@ -1122,9 +1084,9 @@ pub struct DuplicateView {
 	pub size: Option<u64>,
 }
 
-/// The pairs of near-duplicates the user sees both documents of, newest first.
-pub fn duplicates_as(app: &App, by: &User) -> Result<Vec<[DuplicateView; 2]>> {
-	let pairs = app.index().duplicates(&by.viewer)?;
+/// The pairs of near-duplicates, newest first.
+pub fn duplicates(app: &App) -> Result<Vec<[DuplicateView; 2]>> {
+	let pairs = app.index().duplicates()?;
 	let view = |copy: DuplicateCopy| {
 		let size = fs::metadata(app.library.library_dir().join(&copy.hit.path))
 			.ok()
@@ -1147,12 +1109,12 @@ pub fn not_duplicate_as(app: &App, by: &User, id: Uuid, of: Uuid) -> Result<Chan
 		));
 	}
 	let mut index = app.index();
-	let (path, sidecar) = load(&index, id, by)?;
-	let (other_path, other) = load(&index, of, by)?;
+	let (path, sidecar) = load(&index, id)?;
+	let (other_path, other) = load(&index, of)?;
 	if sidecar.not_duplicates.contains(&of) && other.not_duplicates.contains(&id) {
 		return Ok(Changed {
 			entry: None,
-			result: view(&app.library, &index, &by.viewer, path, sidecar)?,
+			result: view(&app.library, &index, path, sidecar)?,
 		});
 	}
 	let at = now();
@@ -1178,26 +1140,12 @@ pub fn not_duplicate_as(app: &App, by: &User, id: Uuid, of: Uuid) -> Result<Chan
 		before: vec![sidecar, other],
 	};
 	let entry = change.commit(by.actor(), action, summary)?;
-	changed(app, &index, &by.viewer, &entry, path, first)
+	changed(app, &index, &entry, path, first)
 }
 
 /// Joins PDFs in the order given into a new document that takes the metadata of the first.
 pub fn merge(app: &App, ids: &[Uuid]) -> Result<Changed<DocumentView>> {
 	merge_as(app, &local(app)?, ids)
-}
-
-/// Who may see documents of `area`: none for everyone, else its members.
-fn audience(app: &App, area: &str) -> Result<Option<Vec<String>>> {
-	Ok(app.auth.areas()?.and_then(|areas| {
-		let mut members: Vec<String> = areas
-			.members(area)?
-			.iter()
-			.map(|member| member.to_lowercase())
-			.collect();
-		members.sort();
-		members.dedup();
-		Some(members)
-	}))
 }
 
 pub fn merge_as(app: &App, by: &User, ids: &[Uuid]) -> Result<Changed<DocumentView>> {
@@ -1210,18 +1158,10 @@ pub fn merge_as(app: &App, by: &User, ids: &[Uuid]) -> Result<Changed<DocumentVi
 	let mut index = app.index();
 	let mut parents = Vec::with_capacity(ids.len());
 	for id in ids {
-		let (path, sidecar) = load(&index, *id, by)?;
+		let (path, sidecar) = load(&index, *id)?;
 		require_pdf(&path)?;
 		let bytes = fs::read(app.library.library_dir().join(&path))?;
 		parents.push((path, sidecar, bytes));
-	}
-	let first = audience(app, &parents[0].1.area)?;
-	for (_, parent, _) in &parents[1..] {
-		if audience(app, &parent.area)? != first {
-			return Err(Error::Invalid(
-				"documents of areas that different people can see cannot be merged".into(),
-			));
-		}
 	}
 	let slices: Vec<&[u8]> = parents
 		.iter()
@@ -1297,7 +1237,7 @@ pub fn merge_as(app: &App, by: &User, ids: &[Uuid]) -> Result<Changed<DocumentVi
 		into: (sidecar.id, path.clone()),
 	};
 	let entry = change.commit(by.actor(), action, summary)?;
-	changed(app, &index, &by.viewer, &entry, path, sidecar)
+	changed(app, &index, &entry, path, sidecar)
 }
 
 fn touched(action: &Action) -> Vec<Uuid> {
@@ -1325,67 +1265,16 @@ fn settings_file(action: &Action) -> Option<&str> {
 	}
 }
 
-/// The documents an entry names, relative to `library/`.
-fn paths(action: &Action) -> Vec<&Path> {
-	match action {
-		Action::Ingest { documents, .. } => {
-			documents.iter().map(|(_, path)| path.as_path()).collect()
-		}
-		Action::Split { from, into, .. } => std::iter::once(&from.1)
-			.chain(into.iter().map(|(_, path)| path))
-			.map(PathBuf::as_path)
-			.collect(),
-		Action::Merge { originals, into } => originals
-			.iter()
-			.map(|(_, _, path)| path.as_path())
-			.chain([into.1.as_path()])
-			.collect(),
-		Action::EditPages { document, .. } | Action::Delete { document, .. } => {
-			vec![document.1.as_path()]
-		}
-		Action::Update { from, to, .. } | Action::Replace { from, to, .. } => {
-			vec![from.as_path(), to.as_path()]
-		}
-		Action::NotDuplicate { documents, .. } => {
-			documents.iter().map(|(_, path)| path.as_path()).collect()
-		}
-		Action::Duplicate { .. } | Action::Undo { .. } | Action::Settings { .. } => Vec::new(),
-	}
-}
-
-/// Whether `by` may see an entry: one whose documents are all in areas they see, and a
-/// settings change when they are an admin.
-fn sees_entry(
-	index: &Index,
-	by: &User,
-	entries: &HashMap<Uuid, &Entry>,
-	entry: &Entry,
-) -> Result<bool> {
-	if by.is_admin() && by.viewer.hidden().is_empty() {
-		return Ok(true);
-	}
-	Ok(match &entry.action {
+/// Whether `by` may see an entry of their library: every one, but changes of the settings only
+/// when they are an admin.
+fn sees_entry(by: &User, entries: &HashMap<Uuid, &Entry>, entry: &Entry) -> bool {
+	match &entry.action {
 		Action::Settings { .. } => by.is_admin(),
-		Action::Undo { entry: target } => match entries.get(target) {
-			Some(target) if !matches!(target.action, Action::Undo { .. }) => {
-				sees_entry(index, by, entries, target)?
-			}
-			_ => false,
-		},
-		Action::Duplicate { of, .. } => index
-			.get(*of)?
-			.is_none_or(|(_, sidecar)| by.viewer.sees(&sidecar.area)),
-		action => paths(action).iter().all(|path| by.viewer.sees_path(path)),
-	})
-}
-
-/// Admins undo anything; members undo their own entries and those made for them. Entries
-/// without a name belong to nobody in particular.
-fn owns(by: &User, entry: &Entry) -> bool {
-	if by.is_admin() {
-		return true;
+		Action::Undo { entry: target } => entries.get(target).is_some_and(|target| {
+			!matches!(target.action, Action::Undo { .. }) && sees_entry(by, entries, target)
+		}),
+		_ => true,
 	}
-	matches!((auth::entry_owner(entry), &by.name), (Some(owner), Some(name)) if owner.eq_ignore_ascii_case(name))
 }
 
 /// Writes or sets aside a settings file as one journaled change.
@@ -1438,21 +1327,20 @@ pub fn activity_as(app: &App, by: &User, limit: usize) -> Result<Vec<ActivityIte
 	let entries = app.journal().entries()?;
 	let undone = undone(&entries);
 	let by_id: HashMap<Uuid, &Entry> = entries.iter().map(|entry| (entry.id, entry)).collect();
-	let index = app.index();
 	let mut items = Vec::new();
 	for position in (0..entries.len()).rev() {
 		if items.len() >= limit {
 			break;
 		}
 		let entry = &entries[position];
-		if !sees_entry(&index, by, &by_id, entry)? {
+		if !sees_entry(by, &by_id, entry) {
 			continue;
 		}
 		let is_undone = undone.contains(&entry.id);
 		let undoable = !is_undone
 			&& !matches!(entry.action, Action::Undo { .. })
 			&& blocker(&entries, &undone, position).is_none()
-			&& owns(by, entry);
+			&& settings_file(&entry.action).is_none_or(known_settings);
 		items.push(ActivityItem {
 			entry: entry.clone(),
 			undone: is_undone,
@@ -1512,6 +1400,7 @@ pub fn undo(app: &App, entry_id: Uuid) -> Result<Entry> {
 }
 
 pub fn undo_as(app: &App, by: &User, entry_id: Uuid) -> Result<Entry> {
+	let _settings = app.auth.settings_lock();
 	let mut index = app.index();
 	let entries = app.journal().entries()?;
 	let by_id: HashMap<Uuid, &Entry> = entries.iter().map(|entry| (entry.id, entry)).collect();
@@ -1520,13 +1409,8 @@ pub fn undo_as(app: &App, by: &User, entry_id: Uuid) -> Result<Entry> {
 		.position(|entry| entry.id == entry_id)
 		.ok_or_else(|| Error::NotFound(format!("entry {entry_id}")))?;
 	let entry = &entries[position];
-	if !sees_entry(&index, by, &by_id, entry)? {
+	if !sees_entry(by, &by_id, entry) {
 		return Err(Error::NotFound(format!("entry {entry_id}")));
-	}
-	if !owns(by, entry) {
-		return Err(Error::Forbidden(
-			"only an admin can undo another user's change".into(),
-		));
 	}
 	let actor = by.actor();
 	let undone = undone(&entries);
@@ -1550,7 +1434,7 @@ pub fn undo_as(app: &App, by: &User, entry_id: Uuid) -> Result<Entry> {
 			original,
 			sha256,
 		} => {
-			let current = match fs::read(settings_path(library, file)?) {
+			let current = match fs::read(settings_path(app, file)?) {
 				Ok(bytes) => Some(hash::sha256(&bytes)),
 				Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
 				Err(error) => return Err(error.into()),

@@ -1,6 +1,6 @@
-//! Who a request runs as. Users, their credentials and tokens live in `.users.json`, private
-//! areas in `.areas.json`, both at the library root and reloaded whenever they change. Without a
-//! users file every request runs as one implicit admin, as a single-user library always has.
+//! Who a request runs as. Users, their credentials and tokens live in `.users.json` at the
+//! root, reloaded whenever it changes. Without a users file every request runs as one implicit
+//! admin, whose library is that of [`IMPLICIT_USER`].
 
 use std::fmt;
 use std::io::ErrorKind;
@@ -16,13 +16,15 @@ use axum::http::header::{AUTHORIZATION, COOKIE};
 use kagi::{Kagi, Passkey, Settings, Url};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
-use violet_core::{Entry, Sessions, Viewer, hash, naming};
+use violet_core::{Sessions, hash};
 
 use crate::login::{self, Login};
 use crate::{Error, Result};
 
 pub const USERS_FILE: &str = ".users.json";
-pub const AREAS_FILE: &str = ".areas.json";
+/// Whose library the implicit admin works in: without a users file, and for nobody signed in
+/// while sign-in is optional or no account can sign in yet.
+pub const IMPLICIT_USER: &str = "admin";
 pub const SESSIONS_FILE: &str = ".sessions.sqlite";
 /// The key decoy passkeys are derived from, so a name without passkeys answers the same across
 /// restarts.
@@ -184,20 +186,6 @@ pub struct Users {
 	pub users: Vec<Account>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PrivateArea {
-	pub area: String,
-	pub members: Vec<String>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Areas {
-	#[serde(default)]
-	pub private: Vec<PrivateArea>,
-}
-
 fn same(a: &str, b: &str) -> bool {
 	a.trim().to_lowercase() == b.trim().to_lowercase()
 }
@@ -233,6 +221,18 @@ pub fn valid_name(what: &str, name: &str) -> Result<()> {
 	}
 }
 
+/// A user name, which also names the folder of the user's library: [`valid_name`] that does
+/// not start with a dot.
+pub fn valid_user(name: &str) -> Result<()> {
+	valid_name("user", name)?;
+	if name.starts_with('.') {
+		return Err(Error::Invalid(format!(
+			"user \"{name}\" cannot start with '.'"
+		)));
+	}
+	Ok(())
+}
+
 impl Users {
 	pub fn parse(bytes: &[u8]) -> Result<Self> {
 		let users: Self = serde_json::from_slice(bytes)
@@ -244,7 +244,7 @@ impl Users {
 	pub fn validate(&self) -> Result<()> {
 		let mut credentials: Vec<&[u8]> = Vec::new();
 		for (position, account) in self.users.iter().enumerate() {
-			valid_name("user", &account.name)?;
+			valid_user(&account.name)?;
 			if self.users[..position]
 				.iter()
 				.any(|other| same(&other.name, &account.name))
@@ -336,55 +336,6 @@ impl Users {
 	}
 }
 
-impl Areas {
-	pub fn parse(bytes: &[u8]) -> Result<Self> {
-		let areas: Self = serde_json::from_slice(bytes)
-			.map_err(|error| Error::Invalid(format!("{AREAS_FILE}: {error}")))?;
-		areas.validate()?;
-		Ok(areas)
-	}
-
-	pub fn validate(&self) -> Result<()> {
-		for (position, private) in self.private.iter().enumerate() {
-			let area = private.area.as_str();
-			if area.trim().is_empty() || naming::sanitize(area) != area {
-				return Err(Error::Invalid(format!("\"{area}\" cannot be an area")));
-			}
-			if self.private[..position]
-				.iter()
-				.any(|other| same(&other.area, area))
-			{
-				return Err(Error::Invalid(format!("area {area} is listed twice")));
-			}
-			for member in &private.members {
-				valid_name("member", member)?;
-			}
-		}
-		Ok(())
-	}
-
-	/// The members of `area` when it is private.
-	pub fn members(&self, area: &str) -> Option<&[String]> {
-		self.private
-			.iter()
-			.find(|private| same(&private.area, area))
-			.map(|private| private.members.as_slice())
-	}
-
-	/// What `name` cannot see; `None` is nobody in particular, who sees no private area.
-	fn viewer(&self, name: Option<&str>) -> Viewer {
-		Viewer::hiding(
-			self.private
-				.iter()
-				.filter(|private| {
-					!name
-						.is_some_and(|name| private.members.iter().any(|member| same(member, name)))
-				})
-				.map(|private| private.area.clone()),
-		)
-	}
-}
-
 /// An address or a CIDR block.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Network {
@@ -467,7 +418,6 @@ pub struct User {
 	pub name: Option<String>,
 	pub role: Role,
 	pub scope: Scope,
-	pub viewer: Viewer,
 	pub via: Via,
 	pub session: Option<SessionRef>,
 }
@@ -516,7 +466,6 @@ impl User {
 			name: None,
 			role: Role::Admin,
 			scope: Scope::Admin,
-			viewer: Viewer::everything(),
 			via: Via::Implicit,
 			session: None,
 		}
@@ -543,15 +492,6 @@ impl User {
 
 	pub fn can_write(&self) -> bool {
 		self.scope >= Scope::Write
-	}
-}
-
-/// Who an entry belongs to: `user:<name>`, or the agent's `on_behalf_of`; nobody in particular
-/// (`None`) for `user` and an agent entry without one.
-pub fn entry_owner(entry: &Entry) -> Option<&str> {
-	match entry.actor.strip_prefix(USER_ACTOR) {
-		Some(rest) => rest.strip_prefix(':').filter(|name| !name.is_empty()),
-		None => entry.on_behalf_of.as_deref(),
 	}
 }
 
@@ -698,7 +638,7 @@ pub struct Auth {
 	root: PathBuf,
 	config: OnceLock<AuthConfig>,
 	users: Cached<Users>,
-	areas: Cached<Areas>,
+	settings: Mutex<()>,
 	sessions: OnceLock<Result<Sessions, String>>,
 	passkeys: OnceLock<Result<Kagi<String>, String>>,
 	setup_token: Mutex<Option<String>>,
@@ -724,12 +664,22 @@ impl Auth {
 			root: root.to_path_buf(),
 			config: OnceLock::new(),
 			users: Cached::new(root.join(USERS_FILE), Users::parse),
-			areas: Cached::new(root.join(AREAS_FILE), Areas::parse),
+			settings: Mutex::new(()),
 			sessions: OnceLock::new(),
 			passkeys: OnceLock::new(),
 			setup_token: Mutex::new(None),
 			login: Login::default(),
 		}
+	}
+
+	pub fn root(&self) -> &Path {
+		&self.root
+	}
+
+	/// Held while a settings file is read, changed and written, so that changes made from the
+	/// libraries of different users do not overwrite one another.
+	pub fn settings_lock(&self) -> std::sync::MutexGuard<'_, ()> {
+		self.settings.lock().unwrap_or_else(PoisonError::into_inner)
 	}
 
 	/// Sets how requests sign in; once, before serving.
@@ -844,18 +794,6 @@ impl Auth {
 		self.users.get()
 	}
 
-	pub fn areas(&self) -> Result<Option<Arc<Areas>>> {
-		self.areas.get()
-	}
-
-	/// What a named user, or nobody in particular, may see.
-	pub fn viewer(&self, name: Option<&str>) -> Result<Viewer> {
-		Ok(match self.areas()? {
-			Some(areas) => areas.viewer(name),
-			None => Viewer::everything(),
-		})
-	}
-
 	fn account(
 		&self,
 		account: &Account,
@@ -867,7 +805,6 @@ impl Auth {
 			name: Some(account.name.clone()),
 			role: account.role,
 			scope: scope.min(account.role.scope()),
-			viewer: self.viewer(Some(&account.name))?,
 			via,
 			session,
 		})
@@ -955,7 +892,7 @@ impl Auth {
 	}
 
 	/// Who the command line runs as: the implicit user without a users file, else
-	/// `VIOLET_USER` (or the OS user) as an admin that sees every area.
+	/// `VIOLET_USER` (or the OS user) as an admin.
 	pub fn local(&self) -> Result<User> {
 		if self.users()?.is_none() {
 			return Ok(User::implicit());
@@ -965,15 +902,6 @@ impl Auth {
 			via: Via::Local,
 			..User::implicit()
 		})
-	}
-
-	/// Who a file found in the inbox is filed for, and what they may see: its uploader, else
-	/// nobody in particular (the implicit user without a users file).
-	pub fn uploader(&self, uploader: Option<&str>) -> Result<(Option<String>, Viewer)> {
-		if uploader.is_none() && self.users()?.is_none() {
-			return Ok((None, Viewer::everything()));
-		}
-		Ok((uploader.map(str::to_string), self.viewer(uploader)?))
 	}
 }
 
@@ -1082,41 +1010,14 @@ mod tests {
 		] {
 			assert!(Users::parse(bad.as_bytes()).is_err(), "{bad}");
 		}
-		let areas =
-			Areas::parse(br#"{"private": [{"area": "Health", "members": ["sam"]}]}"#).unwrap();
-		assert_eq!(areas.members("health").unwrap(), ["sam"]);
-		assert!(areas.viewer(Some("Sam")).hidden().is_empty());
-		assert_eq!(areas.viewer(Some("alex")).hidden(), ["Health"]);
-		assert_eq!(areas.viewer(None).hidden(), ["Health"]);
-		for bad in [
-			&br#"{"private": [{"area": "a/b", "members": []}]}"#[..],
-			br#"{"private": [{"area": "X", "members": []}, {"area": "x", "members": []}]}"#,
-			br#"{"private": [{"area": "X", "members": ["no one"]}]}"#,
-		] {
-			assert!(
-				Areas::parse(bad).is_err(),
-				"{}",
-				String::from_utf8_lossy(bad)
-			);
+		for bad in ["..", ".hidden", ".", "a/b", "a\\b", "", "a\nb"] {
+			assert!(valid_user(bad).is_err(), "{bad:?}");
 		}
+		assert!(valid_user("sam.k_2-x").is_ok());
 	}
 
 	#[test]
-	fn owners_of_entries() {
-		let entry = |actor: &str, on_behalf_of: Option<&str>| Entry {
-			id: uuid::Uuid::new_v4(),
-			at: OffsetDateTime::UNIX_EPOCH,
-			actor: actor.into(),
-			on_behalf_of: on_behalf_of.map(str::to_string),
-			action: violet_core::Action::Undo {
-				entry: uuid::Uuid::new_v4(),
-			},
-			summary: String::new(),
-		};
-		assert_eq!(entry_owner(&entry("user", None)), None);
-		assert_eq!(entry_owner(&entry("user:sam", None)), Some("sam"));
-		assert_eq!(entry_owner(&entry("agent", Some("sam"))), Some("sam"));
-		assert_eq!(entry_owner(&entry("agent", None)), None);
+	fn actors_of_the_implicit_user() {
 		assert_eq!(User::implicit().actor().actor, "user");
 		assert_eq!(User::implicit().agent(), Actor::agent(None));
 	}

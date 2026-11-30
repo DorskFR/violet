@@ -395,7 +395,7 @@ async fn a_passkey_registers_then_signs_in_to_a_working_session() {
 			.ends_with('Z')
 	);
 	assert_eq!(
-		api.harness.last_entry().summary,
+		api.last_entry_of("alex").summary,
 		"Added passkey phone of alex"
 	);
 	let stored = &api.users_file()["users"][0]["passkeys"][0];
@@ -445,13 +445,13 @@ async fn a_passkey_registers_then_signs_in_to_a_working_session() {
 	let edited = api
 		.call(
 			"PATCH",
-			&format!("/api/documents/{}", api.id("Electricity Bill")),
+			&format!("/api/documents/{}", api.id_in("alex", "Electricity Bill")),
 			json!({"title": "Power"}),
 			As::Browser(&by_passkey),
 		)
 		.await;
 	assert_eq!(edited.status, StatusCode::OK, "{:?}", edited.json());
-	assert_eq!(api.harness.last_entry().actor, "user:alex");
+	assert_eq!(api.last_entry_of("alex").actor, "user:alex");
 	let sessions = api
 		.ok("/api/account/sessions", As::Browser(&by_passkey))
 		.await;
@@ -736,7 +736,7 @@ async fn the_first_admin_signs_up_with_a_name_and_a_passkey() {
 		!api.harness.root().join(".setup-token").exists(),
 		"a used setup token is gone"
 	);
-	let entry = api.harness.last_entry();
+	let entry = api.last_entry_of("alex");
 	assert_eq!(
 		(entry.actor.as_str(), entry.summary.as_str()),
 		("user", "Set up the admin alex")
@@ -895,7 +895,7 @@ async fn a_sign_in_writes_the_counter_back_and_refuses_a_cloned_key() {
 		api.users_file()["users"][0]["passkeys"][0]["credential"]["cred"]["counter"],
 		7
 	);
-	let entry = api.harness.last_entry();
+	let entry = api.last_entry_of("alex");
 	assert_eq!(
 		(
 			entry.actor.as_str(),
@@ -1139,7 +1139,7 @@ async fn removing_a_passkey_ends_its_sessions() {
 		.await;
 	assert_eq!(removed.status, StatusCode::OK, "{:?}", removed.json());
 	assert_eq!(
-		api.harness.last_entry().summary,
+		api.last_entry_of("alex").summary,
 		"Removed passkey phone of alex"
 	);
 	let left = sessions.list("alex").unwrap();
