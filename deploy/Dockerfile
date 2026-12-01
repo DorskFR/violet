@@ -6,14 +6,17 @@ COPY web/ ./
 RUN npm run build
 
 FROM rust:1.100-slim-trixie AS server
+RUN apt-get update && apt-get install -y --no-install-recommends musl-tools cmake \
+	&& rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
+RUN rustup target add x86_64-unknown-linux-musl
 COPY crates/ crates/
 COPY --from=ui /web/build web/build
-RUN cargo build --release --locked -p violet
+RUN cargo build --release --locked -p violet --target x86_64-unknown-linux-musl
 
-FROM gcr.io/distroless/cc-debian13:nonroot
-COPY --from=server /app/target/release/violet /usr/local/bin/violet
+FROM ghcr.io/dorskfr/base-static:debian13@sha256:1306fdf38923aadcb4d7c4d16d4ffc7e88056f864a623707643fc891735db52c
+COPY --from=server /app/target/x86_64-unknown-linux-musl/release/violet /usr/local/bin/violet
 ENV VIOLET_LISTEN=0.0.0.0:8080 VIOLET_LIBRARY=/library
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/violet", "serve"]
