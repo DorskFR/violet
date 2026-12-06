@@ -30,7 +30,7 @@ PDFs, scans, photos, office files and emails go into the inbox of a user's libra
 # compose.yaml
 services:
   violet:
-    image: ghcr.io/dorskfr/violet:0.15.0
+    image: ghcr.io/dorskfr/violet:0.15.1
     ports: ["8080:8080"]
     volumes: ["./docs:/library"]
     environment:
