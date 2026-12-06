@@ -5,7 +5,6 @@
 		Button,
 		Callout,
 		Icon,
-		IconButton,
 		Link,
 		Menu,
 		NavBar,
@@ -130,6 +129,16 @@
 	);
 	const versions = $derived(m.layout_versions({ ui: UI_VERSION, server: meta.server || '?' }));
 	const userItems = $derived([
+		...(entry
+			? [
+					{
+						id: 'sign-in',
+						label: entry,
+						icon: 'key-round' as const,
+						onselect: () => goto(loginHref(page.url.pathname + page.url.search)),
+					},
+				]
+			: []),
 		...(hasSession(me)
 			? [
 					{
@@ -169,7 +178,9 @@
 		<div class="bar">
 			<Link href={resolve('/')} tone="inherit" underline="none" class="brand">
 				<span class="brand-mark">
-					<img class="logo" src="/favicon.svg" alt="" width="24" height="24" />violet
+					<img class="logo" src="/favicon.svg" alt="" width="24" height="24" /><span
+						class="wordmark">violet</span
+					>
 				</span>
 			</Link>
 			{#if !onLogin}
@@ -179,33 +190,25 @@
 			{/if}
 			<div class="end">
 				<ThemePicker auto variant="ghost" placement="bottom-end" />
-				{#if entry && !(me?.name && hasSession(me))}
+				{#if entry}
 					<span class="wide">
 						<Button size="sm" href={loginHref(page.url.pathname + page.url.search)}>
 							{entry}
 						</Button>
 					</span>
-					<IconButton
-						class="compact"
-						icon="user"
-						label={entry}
-						variant="primary"
-						href={loginHref(page.url.pathname + page.url.search)}
-					/>
-				{:else if me?.name}
-					<Menu
-						label={m.layout_account_of({ name: me.name })}
-						items={userItems}
-						placement="bottom-end"
-						variant={needsPasskey(me) ? 'primary' : 'ghost'}
-						disabled={signingOut}
-					>
-						{#snippet trigger()}
-							<span class="who">{me.name}</span>
-							<span class="who-icon"><Icon name="user" /></span>
-						{/snippet}
-					</Menu>
 				{/if}
+				<Menu
+					label={me?.name ? m.layout_account_of({ name: me.name }) : m.layout_menu()}
+					items={userItems}
+					placement="bottom-end"
+					variant={needsPasskey(me) ? 'primary' : 'ghost'}
+					disabled={signingOut}
+				>
+					{#snippet trigger()}
+						{#if me?.name}<span class="who">{me.name}</span>{/if}
+						<span class={me?.name ? 'who-icon' : ''}><Icon name="user" /></span>
+					{/snippet}
+				</Menu>
 			</div>
 		</div>
 	{/snippet}
@@ -279,15 +282,11 @@
 		align-items: center;
 		gap: var(--sp-2);
 	}
-	.end :global(.compact) {
-		display: none;
-	}
 	@media (max-width: 48rem) {
 		.wide,
 		.who {
 			display: none;
 		}
-		.end :global(.compact),
 		.who-icon {
 			display: inline-flex;
 		}
@@ -298,6 +297,19 @@
 			position: absolute;
 			inset-block-start: 0;
 			inset-inline-start: 0;
+			inline-size: 1px;
+			block-size: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+			white-space: nowrap;
+		}
+	}
+	@media (max-width: 39.99rem) {
+		.bar {
+			gap: var(--sp-1);
+		}
+		.wordmark {
+			position: absolute;
 			inline-size: 1px;
 			block-size: 1px;
 			overflow: hidden;
