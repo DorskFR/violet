@@ -888,5 +888,6 @@
 	"error_server_description": "The page could not be loaded. Nothing you did caused this; trying again usually works.",
 	"error_page_title": "{title} · violet",
 	"error_go_to_search": "Go to search",
-	"error_try_again": "Try again"
+	"error_try_again": "Try again",
+	"layout_menu": "Menu"
 }
