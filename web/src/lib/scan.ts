@@ -1,11 +1,18 @@
+import { m } from '#lib/paraglide/messages.js';
 import type { ScanCapabilities, ScanMode, Scanner } from './api';
 
 export const SCAN_PORT = 6566;
 
 export const MODE_LABEL: Record<ScanMode, string> = {
-	color: 'Color',
-	gray: 'Gray',
-	lineart: 'Black and white',
+	get color() {
+		return m.scan_lib_mode_color();
+	},
+	get gray() {
+		return m.scan_lib_mode_gray();
+	},
+	get lineart() {
+		return m.scan_lib_mode_lineart();
+	},
 };
 
 export function scannerKey(scanner: Pick<Scanner, 'host' | 'device'>): string {
@@ -21,7 +28,7 @@ export function scannerName(scanner: Scanner): string {
 }
 
 export function scannerLabel(scanner: Scanner): string {
-	return `${scannerName(scanner)} on ${hostLabel(scanner.host)}`;
+	return m.scan_lib_scanner_on_host({ name: scannerName(scanner), host: hostLabel(scanner.host) });
 }
 
 export function parseHosts(text: string): string[] {

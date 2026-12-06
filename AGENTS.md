@@ -1,0 +1,47 @@
+# violet
+
+This project follows kihon (`~/Documents/kihon`, from `github.com/DorskFR/kihon`). The rules below are specific to this project and override kihon.
+
+## Project
+
+- Drop files in `inbox/`; violet reads them (text layer or OCR through a vision model), splits
+  multi-document scans, names and files them under `library/`, keeps a JSON sidecar per document
+  and a rebuildable SQLite index, and serves a search UI. Layout: `crates/violet-core/src/library.rs`.
+- Mailboxes are connectors of the kind `imap` (`docs/mail.md`); there is no mail config file.
+- Stack: Rust workspace (`crates/violet-core` library/index/journal/jobs, `violet-pdf` hayro +
+  lopdf, `violet-model` OpenAI-compatible client, `violet` server + pipeline + CLI) and a
+  Svelte 5 + Tsumikit SPA in `web/`, embedded into the binary. HTTP contract: `docs/api.md`.
+- Commands: `make lint`, `make test`, `make run` (server on :8080 over `./library`), `make dev`
+  (Vite on :5173 proxying `/api`). Cargo runs under `flock ~/.cache/violet-build.lock`; use the
+  Makefile targets or the same `flock` prefix.
+- Deploy: the `violet` overlay in the infra repo, image `ghcr.io/dorskfr/violet:<ver>`, library
+  on an NFS-backed PVC, vision model served from the GPU node.
+- Tracker: YouTrack `VIO`.
+
+## Rules
+
+- Files and sidecars are the source of truth. Anything in `.index.sqlite` except jobs, the mail
+  tables (`mail_processed`: which mails were fetched; `mail_files`: provenance of files waiting
+  in the inbox) and the connector tables (`connector_items`: which remote documents were
+  fetched; `connector_files`: provenance of files waiting in the inbox) must be rebuildable with
+  `violet reindex`.
+- `.sessions.sqlite` (at the root) holds login sessions only, outside the journal; losing it signs everyone out
+  and nothing else.
+- `.connectors.sqlite` holds the connectors users added, mailboxes included, with their usernames and passwords, what
+  they saved to sign in with (all secret) and their last runs, outside the journal; losing it
+  means adding the connectors again and nothing else.
+- `.scanners.json` holds the SANE daemons an admin lets violet scan from, outside the journal;
+  only admins read or change it, and the server opens connections to those hosts only, never
+  to a host a request names. Scan sessions live in memory and are bounded (pages, bytes, idle
+  time).
+- `.passkeys.key` (decoy passkeys) and `.setup-token` (first admin) are secrets outside the
+  journal; losing the key only changes the decoys, and the token is deleted once setup is done.
+- Passkey ceremonies go through kagi (`kagi` crate, `@dorsk/kagi`); no WebAuthn code in violet.
+- Connector passwords, cookies and saved state never appear in API answers, logs or errors.
+- Every user has a library of their own, `users/<name>/`; no request reaches another user's
+  library, an admin's included. Admins only manage users and server settings (scanner hosts).
+- A connector, its items and the mails of a mailbox are seen only by the user whose library
+  holds them.
+- Every change to the library goes through the journal and can be undone; nothing is deleted,
+  replaced inputs go to `.originals/`.
+- The model's decisions are applied without a review step. Validate its JSON strictly instead.

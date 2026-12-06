@@ -454,4 +454,6 @@ stop running, and adding a user of that name again gives the library back. A use
 
 `GET /healthz` answers 200 while the process runs; `GET /readyz` once the index of every open
 library answers.
+`GET /version` answers `{"version": "x.y.z"}`. `GET /ui-config` answers `{"feedback_url": …}`, the
+endpoint of the UI's feedback panel from `VIOLET_FEEDBACK_URL`, `null` (panel off) when unset.
 Every other non-`/api` path serves the UI (SPA fallback to `index.html`).

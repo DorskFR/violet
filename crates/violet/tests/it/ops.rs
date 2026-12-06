@@ -42,6 +42,7 @@ async fn a_metadata_change_moves_the_file_and_undo_moves_it_back() {
 			currency: None,
 		}]),
 	};
+	harness.clock.advance(time::Duration::seconds(1));
 	let changed = ops::update(&harness.app, id, patch).unwrap();
 	let moved = "Housing/2024/2024-03-14 Landlord Ltd Lease renewal.pdf";
 	assert_eq!(changed.result.path, PathBuf::from(moved));

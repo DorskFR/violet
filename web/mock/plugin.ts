@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Plugin } from 'vite';
 import type { LoginMode } from '../src/lib/api.ts';
@@ -6,6 +7,10 @@ import { MockConnectors } from './connectors.ts';
 import { pagePng } from './png.ts';
 import { MockScanners } from './scanners.ts';
 import { MockError, MockStore } from './store.ts';
+
+const { version: VERSION } = JSON.parse(
+	readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
+);
 
 async function readBody(req: IncomingMessage): Promise<Buffer> {
 	const chunks: Buffer[] = [];
@@ -191,6 +196,10 @@ export function mockBackend(): Plugin {
 		name: 'violet-mock-backend',
 		configureServer(server) {
 			server.middlewares.use((req, res, next) => {
+				if (req.url === '/version') return send(res, 200, { version: VERSION });
+				if (req.url === '/ui-config') {
+					return send(res, 200, { feedback_url: process.env.VIOLET_MOCK_FEEDBACK_URL ?? null });
+				}
 				if (!req.url?.startsWith('/api/')) return next();
 				route(store, auth, connectors, scanners, req, res).catch((e: unknown) => {
 					if (e instanceof MockError) send(res, e.status, { error: e.message });

@@ -1,0 +1,892 @@
+{
+	"$schema": "https://inlang.com/schema/inlang-message-format",
+	"layout_nav_main": "Main",
+	"layout_nav_search": "Search",
+	"layout_nav_activity": "Activity",
+	"layout_nav_inbox": "Inbox",
+	"layout_nav_scan": "Scan",
+	"layout_nav_settings": "Settings",
+	"layout_passkey_added": "Passkey added: next time, sign in with {name}.",
+	"layout_passkey_add_failed": "The passkey could not be added.",
+	"layout_sign_out_failed": "Signing out failed.",
+	"layout_account": "Your account",
+	"layout_account_of": "Account of {name}",
+	"layout_sign_out": "Sign out",
+	"layout_versions": "UI {ui} · server {server}",
+	"layout_offer_title": "Add a passkey",
+	"layout_offer_body": "Sign in with your fingerprint or screen lock instead of a password.",
+	"layout_offer_add": "Add a passkey",
+	"layout_offer_later": "Not now",
+	"activity_lib_existing_copy": "the existing copy",
+	"activity_lib_action_ingest": "Filed",
+	"activity_lib_action_duplicate": "Duplicate",
+	"activity_lib_action_split": "Split",
+	"activity_lib_action_merge": "Merged",
+	"activity_lib_action_edit_pages": "Pages edited",
+	"activity_lib_action_update": "Edited",
+	"activity_lib_action_delete": "Deleted",
+	"activity_lib_action_replace": "Replaced",
+	"activity_lib_action_not_duplicate": "Not a duplicate",
+	"activity_lib_action_settings": "Settings",
+	"activity_lib_action_undo": "Undone",
+	"activity_lib_actor_agent_for": "violet for {name}",
+	"activity_lib_actor_you": "you",
+	"auth_password_too_short": "A password needs at least 12 characters.",
+	"auth_password_too_long": "A password can be at most 1024 bytes long.",
+	"auth_password_is_name": "The password cannot be the user name.",
+	"auth_passwords_differ": "The two passwords differ.",
+	"auth_too_many_attempts_wait": "Too many attempts. Wait a while before trying again.",
+	"auth_too_many_attempts_seconds": [
+		{
+			"declarations": [
+				"input count",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=one": "Too many attempts. Try again in {count} second.",
+				"countPlural=other": "Too many attempts. Try again in {count} seconds."
+			}
+		}
+	],
+	"auth_too_many_attempts_minutes": [
+		{
+			"declarations": [
+				"input count",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=one": "Too many attempts. Try again in {count} minute.",
+				"countPlural=other": "Too many attempts. Try again in {count} minutes."
+			}
+		}
+	],
+	"auth_create_account": "Create account",
+	"auth_sign_in": "Sign in",
+	"duplicates_lib_origin_mail": "Mail to {account}: {subject}",
+	"duplicates_lib_no_subject": "no subject",
+	"duplicates_lib_origin_connector": "Fetched by {name}: {title}",
+	"format_page_count": [
+		{
+			"declarations": [
+				"input count",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=one": "{count} page",
+				"countPlural=other": "{count} pages"
+			}
+		}
+	],
+	"metadata_error_title": "A document needs a title.",
+	"metadata_error_area": "Pick the area it is filed under.",
+	"metadata_error_area_slash": "An area is one folder name, without slashes.",
+	"metadata_error_doc_type": "Say what kind of document this is.",
+	"metadata_error_date": "Use a real date as YYYY-MM-DD, or leave it empty.",
+	"metadata_error_fact_key": "Name this fact, for example \"total\".",
+	"metadata_error_fact_currency": "An amount needs a currency, for example JPY.",
+	"metadata_error_fact_amount": "The amount is not a number.",
+	"passkeys_none_chosen": "No passkey was chosen.",
+	"split_group_page": "Page {page}",
+	"split_group_pages": "Pages {first}–{last}",
+	"undo_action": "Undo",
+	"undo_done": "Undone",
+	"scan_lib_mode_color": "Color",
+	"scan_lib_mode_gray": "Gray",
+	"scan_lib_mode_lineart": "Black and white",
+	"scan_lib_scanner_on_host": "{name} on {host}",
+	"api_request_failed": "Request failed ({status})",
+	"api_unreachable": "The server could not be reached.",
+	"query_chip_from": "from {date}",
+	"query_chip_until": "until {date}",
+	"query_month_any_year": "{month}, any year",
+	"query_newest_first": "Newest first",
+	"connectors_day_mon": "Monday",
+	"connectors_day_tue": "Tuesday",
+	"connectors_day_wed": "Wednesday",
+	"connectors_day_thu": "Thursday",
+	"connectors_day_fri": "Friday",
+	"connectors_day_sat": "Saturday",
+	"connectors_day_sun": "Sunday",
+	"connectors_schedule_every_minutes": [
+		{
+			"declarations": [
+				"input count",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=one": "Every minute",
+				"countPlural=other": "Every {count} minutes"
+			}
+		}
+	],
+	"connectors_schedule_every_hours": [
+		{
+			"declarations": [
+				"input count",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=one": "Every hour",
+				"countPlural=other": "Every {count} hours"
+			}
+		}
+	],
+	"connectors_schedule_every_days": [
+		{
+			"declarations": [
+				"input count",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=one": "Every day",
+				"countPlural=other": "Every {count} days"
+			}
+		}
+	],
+	"connectors_schedule_daily": "Every day at {at} {zone}",
+	"connectors_schedule_weekly": "Every {day} at {at} {zone}",
+	"connectors_schedule_monthly": [
+		{
+			"declarations": [
+				"input day",
+				"input at",
+				"input zone",
+				"local dayOrdinal = day: plural type=ordinal"
+			],
+			"selectors": [
+				"dayOrdinal"
+			],
+			"match": {
+				"dayOrdinal=one": "On the {day}st of each month at {at} {zone}",
+				"dayOrdinal=two": "On the {day}nd of each month at {at} {zone}",
+				"dayOrdinal=few": "On the {day}rd of each month at {at} {zone}",
+				"dayOrdinal=other": "On the {day}th of each month at {at} {zone}"
+			}
+		}
+	],
+	"connectors_auth_ready": "signed in",
+	"connectors_auth_needs_code": "waiting for a code",
+	"connectors_auth_needs_login": "sign-in needed",
+	"connectors_run_fetched": "{count} fetched",
+	"connectors_run_skipped": "{count} skipped",
+	"connectors_run_failed": "{count} failed",
+	"connectors_run_new_last_run": "{count} new last run",
+	"connectors_run_nothing_new_last_run": "nothing new last run",
+	"connectors_frequency_interval": "Every few minutes, hours or days",
+	"connectors_frequency_daily": "Every day",
+	"connectors_frequency_weekly": "Every week",
+	"connectors_frequency_monthly": "Every month",
+	"connectors_unit_minutes": "minutes",
+	"connectors_unit_hours": "hours",
+	"connectors_unit_days": "days",
+	"facets_option_count": "{value} ({count})",
+	"facets_any": "Any",
+	"facets_area": "Area",
+	"facets_any_area": "Any area",
+	"facets_type": "Type",
+	"facets_any_type": "Any type",
+	"facets_issuer": "Issuer",
+	"facets_any_issuer": "Any issuer",
+	"facets_year": "Year",
+	"facets_any_year": "Any year",
+	"facets_from": "From",
+	"facets_to": "To",
+	"facets_amount_from": "Amount from",
+	"facets_amount_to": "to",
+	"facets_amount_any": "any",
+	"facets_currency": "Currency",
+	"facets_tags": "Tags",
+	"scanner_hosts_load_failed": "The scanner hosts could not be loaded.",
+	"scanner_hosts_save_failed": "The scanner hosts could not be saved.",
+	"scanner_hosts_saved": [
+		{
+			"declarations": [
+				"input count",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=one": "{count} scanner host saved",
+				"countPlural=other": "{count} scanner hosts saved"
+			}
+		}
+	],
+	"scanner_hosts_title": "Scanners",
+	"scanner_hosts_intro": "The machines running a SANE daemon (saned) that the Scan page reads pages from. violet connects to no other host.",
+	"common_try_again": "Try again",
+	"scanner_hosts_label": "Scanner hosts",
+	"scanner_hosts_hint": "One per line, as host or host:port; the port is {port} when left out. IPv6 addresses go in brackets.",
+	"scanner_hosts_save": "Save scanner hosts",
+	"page_view_source_layer": "text layer",
+	"page_view_source_ocr": "OCR",
+	"page_view_source_extracted": "extracted",
+	"page_view_source_none": "no text",
+	"page_view_page_of": "Page {page} of {total}",
+	"page_view_hide_text": "Hide the text of page {page}",
+	"page_view_show_text": "Show the text of page {page}",
+	"page_view_rotate_left": "Rotate page {page} left",
+	"page_view_rotate_right": "Rotate page {page} right",
+	"page_view_delete": "Delete page {page}",
+	"page_view_alt": "Page {page}",
+	"page_view_copy_text": "Copy the text of page {page}",
+	"connectors_item_fetched": "fetched",
+	"connectors_item_skipped": "skipped",
+	"connectors_item_failed": "failed",
+	"connectors_load_failed": "The connectors could not be loaded.",
+	"connectors_saved_reconnect": "{name} is saved and needs to connect again",
+	"connectors_saved": "{name} is saved",
+	"connectors_added_connect": "{name} is added; connect it to sign in",
+	"connectors_added_checking": "{name} is added and checks for documents now",
+	"connectors_save_failed": "The connector could not be saved.",
+	"connectors_removed": "{name} is removed",
+	"connectors_remove_failed": "The connector could not be removed.",
+	"connectors_run_started": "{name} is checking for new documents",
+	"connectors_run_failed_to_start": "The run could not be started.",
+	"connectors_signed_in": "{name} is signed in",
+	"connectors_sign_in_failed": "The sign-in failed.",
+	"connectors_code_missing": "Enter the code the site sent.",
+	"connectors_code_accepted": "{name} is signed in and checks for documents now",
+	"connectors_code_rejected": "The code was not accepted.",
+	"connectors_refetch_started": "{name} fetches it again now",
+	"connectors_refetch_failed": "The document could not be fetched again.",
+	"connectors_title": "Connectors",
+	"connectors_add": "Add connector",
+	"connectors_intro": "Connectors bring new documents into the inbox on a schedule, from a website they sign in to or from a mailbox, into your own library. The mails a mailbox took are listed on the status page.",
+	"connectors_checking_now": "Checking now…",
+	"connectors_next_run": "Next run",
+	"connectors_no_run_until_signed_in": "No run until it is signed in",
+	"connectors_last_run": "last run",
+	"connectors_never_ran": "never ran",
+	"connectors_enter_code": "Enter code",
+	"connectors_send_new_code": "Send a new code",
+	"connectors_connect": "Connect",
+	"connectors_run_now": "Run now",
+	"connectors_edit_named": "Edit {name}",
+	"connectors_remove_named": "Remove {name}",
+	"common_edit": "Edit",
+	"common_remove": "Remove",
+	"common_cancel": "Cancel",
+	"common_save": "Save",
+	"common_separated_by_commas": "Separated by commas.",
+	"connectors_none": "No connector is added yet.",
+	"connectors_recent_documents": "Recent documents",
+	"connectors_fetch_again_named": "Fetch {name} again",
+	"connectors_fetch_again": "Fetch again",
+	"connectors_remove_entry": "Remove {item} {number}",
+	"connectors_add_entry": "Add {item}",
+	"connectors_name": "Name",
+	"connectors_name_hint": "Letters, digits, '-', '_' or '.'. It cannot be changed later.",
+	"connectors_name_placeholder": "payslips",
+	"connectors_kind": "Kind",
+	"connectors_username": "Username",
+	"connectors_username_hint_mailbox": "What the mailbox signs in with.",
+	"connectors_username_hint_site": "What you sign in to the site with.",
+	"connectors_password": "Password",
+	"connectors_password_hint_set": "A password is set and is never shown. Leave this empty to keep it.",
+	"connectors_password_hint_new": "Kept on the server and never shown again.",
+	"connectors_password_unchanged": "Unchanged",
+	"connectors_credentials_change_note": "A new username or password signs the connector out: it needs Connect again.",
+	"connectors_runs": "Runs",
+	"connectors_every": "Every",
+	"connectors_unit": "Unit",
+	"connectors_day": "Day",
+	"connectors_day_of_month": "Day of the month",
+	"connectors_day_of_month_hint": "1 to 28.",
+	"connectors_at": "At",
+	"connectors_utc_offset": "UTC offset",
+	"connectors_utc_offset_hint": "Of that time, such as +09:00.",
+	"connectors_area": "Area",
+	"connectors_area_hint": "Where its documents are filed. Empty: wherever each document belongs.",
+	"connectors_tags": "Tags",
+	"connectors_tags_hint": "Added to each document, separated by commas.",
+	"connectors_remove_title": "Remove this connector?",
+	"connectors_remove_message": "{name} stops fetching, and its username, password and saved sign-in are deleted. The documents it fetched stay.",
+	"connectors_code_title": "Code for {name}",
+	"connectors_code_prompt_default": "The site sent a code to finish the sign-in.",
+	"connectors_code_validity": "The code can be entered for 15 minutes.",
+	"connectors_code": "Code",
+	"connectors_sign_in": "Sign in",
+	"split_failed": "The document could not be split.",
+	"split_title": "Split into separate documents",
+	"split_intro": "Cut between the pages where one document ends and the next begins. The original is kept, and the split can be undone from Activity.",
+	"split_page_alt": "Page {page}",
+	"split_remove_cut": "Remove the cut after page {page}",
+	"split_add_cut": "Cut after page {page}",
+	"split_no_cut": "No cut yet: this stays one document.",
+	"split_summary": "{count} documents: {groups}",
+	"split_confirm": "Split into {count}",
+	"merge_search_failed": "The search could not be run.",
+	"merge_failed": "The documents could not be merged.",
+	"merge_title": "Merge with other documents",
+	"merge_intro": "The pages of the documents you pick are added after \"{title}\", in the order you pick them. The originals are kept, and the merge can be undone from Activity.",
+	"merge_search_placeholder": "Find the documents to add",
+	"merge_search_label": "Find documents to merge",
+	"merge_picked_label": "Picked documents",
+	"merge_remove_picked": "Remove {title}",
+	"merge_add_hit": "Add {title}",
+	"merge_searching": "Searching…",
+	"merge_no_match": "No other document matches these words.",
+	"merge_confirm_count": "Merge {count} documents",
+	"merge_confirm": "Merge",
+	"metadata_save_failed": "The change could not be saved.",
+	"metadata_area": "Area",
+	"metadata_type": "Type",
+	"metadata_issuer": "Issuer",
+	"metadata_date": "Date",
+	"metadata_not_dated": "Not dated",
+	"metadata_pages": "Pages",
+	"metadata_file": "File",
+	"metadata_filed": "Filed",
+	"metadata_open": "Open",
+	"metadata_download": "Download",
+	"metadata_details": "Details",
+	"metadata_edit_details": "Edit details",
+	"metadata_title": "Title",
+	"metadata_tags": "Tags",
+	"metadata_facts": "Facts",
+	"metadata_fact": "Fact {number}",
+	"metadata_fact_key_placeholder": "total",
+	"metadata_fact_name": "Fact {number} name",
+	"metadata_fact_value_placeholder": "as printed",
+	"metadata_fact_value": "Fact {number} value as printed",
+	"metadata_fact_amount_placeholder": "amount",
+	"metadata_fact_amount": "Fact {number} amount",
+	"metadata_fact_currency": "Fact {number} currency",
+	"metadata_remove_fact": "Remove fact {number}",
+	"metadata_add_fact": "Add a fact",
+	"metadata_not_saved": "Not saved",
+	"search_error_fallback": "The search could not be run.",
+	"search_heading_partial": [
+		{
+			"declarations": [
+				"input count",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=one": "Partial matches: {count} document has some of the words",
+				"countPlural=other": "Partial matches: {count} documents have some of the words"
+			}
+		}
+	],
+	"search_heading_filtered": [
+		{
+			"declarations": [
+				"input count",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=one": "{count} document",
+				"countPlural=other": "{count} documents"
+			}
+		}
+	],
+	"search_heading_all": [
+		{
+			"declarations": [
+				"input count",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=one": "{count} document, newest first",
+				"countPlural=other": "{count} documents, newest first"
+			}
+		}
+	],
+	"search_title_query": "{query} · violet",
+	"search_filters_label": "Filters",
+	"search_results_label": "Documents",
+	"search_input_placeholder": "Search titles, issuers and page text",
+	"search_input_label": "Search documents",
+	"search_chip_read_title": "Read from the search text",
+	"search_chip_as_words": "Search {label} as words",
+	"search_remove_filter": "Remove filter {label}",
+	"search_clear_filters": "Clear filters",
+	"search_loading_label": "Loading documents",
+	"search_error_title": "The search did not run",
+	"search_error_description": "{error} Check that the violet server is up, then try again.",
+	"search_try_again": "Try again",
+	"search_no_match_title": "No document matches",
+	"search_no_match_description": "Try fewer words or remove a filter. Words match from their start, and quotes keep a phrase together.",
+	"search_show_all_documents": "Show all documents",
+	"search_empty_title": "The library is empty",
+	"search_empty_description": "Drop scans, PDFs or photos into the inbox and violet reads, names and files them here.",
+	"search_upload_files": "Upload files",
+	"search_show_more": "Show more documents",
+	"search_clear": "Clear",
+	"search_drawer_show_pending": "Show documents",
+	"search_drawer_show": [
+		{
+			"declarations": [
+				"input count",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=one": "Show {count} document",
+				"countPlural=other": "Show {count} documents"
+			}
+		}
+	],
+	"account_load_failed": "Your account could not be loaded.",
+	"account_current_password_missing": "Type your current password.",
+	"account_password_changed": "Password changed. Your other sessions that used the old one have ended.",
+	"account_password_change_failed": "The password could not be changed.",
+	"account_passkey_added_toast": "Passkey {name} added",
+	"account_passkey_add_failed": "The passkey could not be added.",
+	"account_passkey_name_missing": "A passkey needs a name.",
+	"account_passkey_rename_failed": "The passkey could not be renamed.",
+	"account_passkey_removed_toast": "Passkey {name} removed",
+	"account_passkey_remove_failed": "The passkey could not be removed.",
+	"account_session_end_failed": "The session could not be ended.",
+	"account_page_title": "Account · violet",
+	"account_heading_named": "Account of {name}",
+	"account_heading": "Account",
+	"account_load_error_title": "Your account did not load",
+	"account_try_again": "Try again",
+	"account_sign_in_first_title": "Sign in first",
+	"account_sign_in_first_body": "Passkeys and sessions belong to an account. Sign in with yours to manage them.",
+	"account_sign_in": "Sign in",
+	"account_passkeys_title": "Passkeys",
+	"account_passkeys_empty": "No passkey yet. Add one to sign in with this device's fingerprint or screen lock.",
+	"account_passkey_added_at": "added",
+	"account_rename": "Rename",
+	"account_passkey_remove_label": "Remove passkey {name}",
+	"account_passkey_name_label": "Name",
+	"account_passkey_name_hint": "Optional: this browser's name otherwise.",
+	"account_passkey_name_placeholder": "phone",
+	"account_passkey_add": "Add a passkey",
+	"account_passkeys_unsupported": "This browser cannot create passkeys.",
+	"account_password_title": "Password (optional)",
+	"account_current_password": "Current password",
+	"account_password_not_needed": "You sign in with a passkey. You don't need a password.",
+	"account_new_password": "New password",
+	"account_new_password_hint": "At least 12 characters.",
+	"account_new_password_again": "New password again",
+	"account_change_password": "Change password",
+	"account_set_password": "Set password",
+	"account_sessions_title": "Sessions",
+	"account_sessions_description": "Each browser you signed in from. A session ends after 30 days without use.",
+	"account_session_unknown_browser": "Unknown browser",
+	"account_session_this_browser": "this browser",
+	"account_session_signed_in_at": "signed in",
+	"account_session_last_used_at": "last used",
+	"account_sign_out": "Sign out",
+	"account_session_end": "End",
+	"account_rename_title": "Rename passkey",
+	"account_cancel": "Cancel",
+	"account_remove_title": "Remove this passkey?",
+	"account_remove_message": "You can no longer sign in with {name}, and its sessions end.",
+	"account_remove": "Remove",
+	"account_sign_out_title": "Sign out of this browser?",
+	"account_end_session_title": "End this session?",
+	"account_end_session_message": "{browser} will have to sign in again.",
+	"account_session_that_browser": "That browser",
+	"account_end_session": "End session",
+	"activity_load_failed": "The activity could not be loaded.",
+	"activity_undone_toast": "Undone",
+	"activity_page_title": "Activity · violet",
+	"activity_heading": "Activity",
+	"activity_load_error_title": "The activity did not load",
+	"activity_load_error_description": "{error} Check that the violet server is up, then try again.",
+	"activity_try_again": "Try again",
+	"activity_empty_title": "Nothing has happened yet",
+	"activity_empty_description": "Every file violet reads and every change you make is listed here, and can be undone from here.",
+	"activity_upload_files": "Upload files",
+	"activity_undone_badge": "undone",
+	"activity_undo_label": "Undo: {summary}",
+	"activity_undo": "Undo",
+	"activity_show_older": "Show older activity",
+	"activity_undo_title": "Undo this change?",
+	"activity_undo_message": "\"{summary}\" is reversed: the library goes back to how it was before it. The undo itself is listed in Activity.",
+	"document_load_failed": "The document could not be loaded.",
+	"document_saved": "Saved",
+	"document_change_failed": "The change could not be made.",
+	"document_page_rotated": "Page {page} rotated",
+	"document_all_pages_rotated": "All pages rotated",
+	"document_reading_again": "Reading the document again…",
+	"document_read_again_done": "Read again",
+	"document_page_deleted": "Page {page} deleted",
+	"document_split_done": "Split into {count} documents",
+	"document_merge_done": "Merged {count} documents",
+	"document_deleted": "Document deleted",
+	"document_menu_split": "Split into documents…",
+	"document_menu_merge": "Merge with others…",
+	"document_menu_rotate_all": "Rotate all pages right",
+	"document_menu_read_again": "Read again",
+	"document_menu_download": "Download",
+	"document_menu_delete": "Delete document…",
+	"document_page_title": "{title} · violet",
+	"document_missing_title": "This document is not in the library",
+	"document_load_error_title": "The document did not load",
+	"document_missing_description": "It may have been deleted, split or merged. Activity shows what happened to it.",
+	"document_load_error_description": "{error} Check that the violet server is up, then try again.",
+	"document_open_activity": "Open Activity",
+	"document_try_again": "Try again",
+	"document_back_to_search": "Back to search",
+	"document_possible_duplicate": "Possible duplicate",
+	"document_open_other_copy": "Open the other copy",
+	"document_copy_number": "Copy {number}",
+	"document_review_duplicates": "Review",
+	"document_text_toggle": "Text",
+	"document_open_file": "Open file",
+	"document_more_actions": "More actions",
+	"document_more": "More",
+	"document_delete_title": "Delete this document?",
+	"document_delete_message": "\"{title}\" leaves the library and the search. The file is kept in the originals folder, and Activity can bring the document back.",
+	"document_delete_confirm": "Delete document",
+	"document_delete_page_title": "Delete page {page}?",
+	"document_delete_page_message": "The page is removed from this document. The file as it is now is kept in the originals folder, and Activity can undo this.",
+	"document_delete_page_confirm": "Delete page",
+	"duplicates_load_failed": "The possible duplicates could not be loaded.",
+	"duplicates_marked_not_duplicates": "Marked as not duplicates",
+	"duplicates_dismiss_failed": "The pair could not be dismissed.",
+	"duplicates_kept_one": "Kept \"{title}\", deleted the other",
+	"duplicates_row_filed": "Filed",
+	"duplicates_row_from": "From",
+	"duplicates_unknown": "Unknown",
+	"duplicates_row_size": "Size",
+	"duplicates_row_pages": "Pages",
+	"duplicates_row_area": "Area",
+	"duplicates_row_issuer": "Issuer",
+	"duplicates_none": "None",
+	"duplicates_row_date": "Date",
+	"duplicates_page_title": "Possible duplicates · violet",
+	"duplicates_open_label": "Open {title}",
+	"duplicates_keep_this": "Keep this one",
+	"duplicates_heading": "Possible duplicates",
+	"duplicates_intro": "The same file filed twice, or documents with the same issuer, date and type whose text and numbers match. Differences between the two copies are highlighted. Nothing is merged or deleted unless you choose: keeping one deletes the other, which Activity can bring back.",
+	"duplicates_load_error_title": "The possible duplicates did not load",
+	"duplicates_load_error_description": "{error} Check that the violet server is up, then try again.",
+	"duplicates_try_again": "Try again",
+	"duplicates_empty_title": "No possible duplicates",
+	"duplicates_empty_description": "Copies of a document filed twice show up here for review.",
+	"duplicates_summary": [
+		{
+			"declarations": [
+				"input count",
+				"input documents",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=one": "{count} pair · {documents} documents",
+				"countPlural=other": "{count} pairs · {documents} documents"
+			}
+		}
+	],
+	"duplicates_identical_file": "Identical file",
+	"duplicates_possible_duplicate": "Possible duplicate",
+	"duplicates_differ_in": "Differ in {fields}",
+	"duplicates_same_everything": "Same title, area, issuer, date, pages and size",
+	"duplicates_not_a_duplicate": "Not a duplicate",
+	"duplicates_delete_other_title": "Delete the other copy?",
+	"duplicates_delete_other_message": "\"{title}\" ({path}) leaves the library and the search. The file is kept in the originals folder, and Activity can bring it back.",
+	"duplicates_delete_other_confirm": "Delete the other",
+	"login_load_failed": "The sign-in page could not be loaded.",
+	"login_failed": "Signing in failed.",
+	"login_name_missing": "Choose a name to sign in with.",
+	"login_token_missing": "Paste the setup token.",
+	"login_create_failed": "The account could not be created.",
+	"login_credentials_missing": "Type your name and your password.",
+	"login_page_title_setup": "Create your account · violet",
+	"login_page_title": "Sign in · violet",
+	"login_load_error_title": "The sign-in page did not load",
+	"login_try_again": "Try again",
+	"login_off_title": "Signing in is turned off",
+	"login_off_body": "This server does not use accounts. Scripts and devices use a token.",
+	"login_continue": "Continue",
+	"login_signed_in_title": "You are signed in",
+	"login_signed_in_as": "Signed in as {name}.",
+	"login_setup_heading": "Create your account",
+	"login_setup_intro": "You become the admin. This device keeps a passkey for you: no password.",
+	"login_name": "Name",
+	"login_setup_token": "Setup token",
+	"login_setup_token_hint": "Run violet setup-token on the server to print it.",
+	"login_create_with_passkey": "Create with a passkey",
+	"login_no_passkeys_title": "This browser cannot create passkeys",
+	"login_no_passkeys_body": "Open violet in a recent browser on your phone or computer.",
+	"login_heading": "Sign in",
+	"login_name_hint": "Optional with a passkey.",
+	"login_password": "Password",
+	"login_with_password": "Sign in with the password",
+	"login_with_passkey": "Sign in with a passkey",
+	"login_use_passkey": "Use a passkey instead",
+	"login_use_password": "Use a password instead",
+	"scan_resolution_dpi": "{dpi} dpi",
+	"scan_list_failed": "The scanners could not be listed.",
+	"scan_options_failed": "The scanner did not say what it offers.",
+	"scan_session_ended": "The scan session had ended. Its pages are gone; scan them again.",
+	"scan_page_failed": "The page could not be scanned.",
+	"scan_finished": "{pages} put in the inbox as {file}",
+	"scan_finish_failed": "The scan could not be saved.",
+	"scan_discarded": "The scanned pages were discarded",
+	"scan_discard_failed": "The scan could not be discarded.",
+	"scan_page_title": "Scan · violet",
+	"scan_heading": "Scan",
+	"scan_read_only_title": "Scanning needs write access",
+	"scan_read_only_description": "Your account can search and download, not add documents.",
+	"scan_load_error_title": "The scanners did not load",
+	"scan_try_again": "Try again",
+	"scan_scanners_title": "Scanners",
+	"scan_look_again": "Look for scanners again",
+	"scan_none_title": "No scanner found",
+	"scan_none_hosts_failed": "No scanner host answered with a scanner. Check that they are on, then look again.",
+	"scan_none_no_hosts": "violet only talks to the scanner hosts an admin adds in Settings.",
+	"scan_add_hosts": "Add scanner hosts",
+	"scan_scanner_label": "Scanner",
+	"scan_failed_hosts_label": "Hosts that did not answer",
+	"scan_options_error_title": "The scanner did not answer",
+	"scan_resolution_label": "Resolution",
+	"scan_mode_label": "Mode",
+	"scan_source_label": "Source",
+	"scan_scanning": "Scanning…",
+	"scan_another_page": "Scan another page",
+	"scan_page_button": "Scan page",
+	"scan_slow_hint": "A page can take a minute or more to come out of the scanner.",
+	"scan_full": "A scan holds at most {max} pages.",
+	"scan_pages_title": "Pages",
+	"scan_discard": "Discard",
+	"scan_finish": "Finish",
+	"scan_progress": "{pages} of {max}, {bytes} of {maxBytes}. Finish puts them in the inbox as one PDF.",
+	"scan_page_alt": "Scanned page {number}",
+	"scan_page_caption": "Page {number} · {dpi} dpi",
+	"scan_discard_title": "Discard the scanned pages?",
+	"scan_discard_message": "The {pages} scanned so far are dropped and not put in the inbox.",
+	"settings_role_member": "Member",
+	"settings_role_admin": "Admin",
+	"settings_scope_read": "Read: search and download",
+	"settings_scope_write": "Write: also upload and edit",
+	"settings_scope_admin": "Admin: also users and settings",
+	"settings_load_failed": "The settings could not be loaded.",
+	"settings_user_name_missing": "A user needs a name.",
+	"settings_user_updated": "{name} updated. Activity can undo it.",
+	"settings_user_added": "{name} added. Activity can undo it.",
+	"settings_user_save_failed": "The user could not be saved.",
+	"settings_password_set": "Password of {name} set. Activity can undo it.",
+	"settings_password_set_failed": "The password could not be set.",
+	"settings_user_removed": "{name} removed. Activity can undo it.",
+	"settings_user_remove_failed": "The user could not be removed.",
+	"settings_token_name_missing": "A token needs a name, such as the device or script that uses it.",
+	"settings_token_expiry_invalid": "The expiry date is not a valid date.",
+	"settings_token_added": "Token {name} added for {user}. Activity can undo it.",
+	"settings_token_create_failed": "The token could not be created.",
+	"settings_token_revoked": "Token {name} revoked. Activity can undo it.",
+	"settings_token_revoke_failed": "The token could not be revoked.",
+	"settings_no_passkey": "no passkey",
+	"settings_passkey_count": [
+		{
+			"declarations": [
+				"input count",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=one": "{count} passkey",
+				"countPlural=other": "{count} passkeys"
+			}
+		}
+	],
+	"settings_journal_note": "Changes here, except connectors and scanner hosts, are journaled and can be undone from {activity}.",
+	"settings_journal_activity_link": "Activity",
+	"settings_page_title": "Settings · violet",
+	"settings_heading": "Settings",
+	"settings_load_error_title": "The settings did not load",
+	"settings_try_again": "Try again",
+	"settings_users_title": "Users",
+	"settings_add_user": "Add user",
+	"settings_users_passkeys_note": "Everyone adds their own passkeys from their account page, on the device that keeps them.",
+	"settings_no_users": "No user is defined.",
+	"settings_badge_password": "password",
+	"settings_badge_cannot_sign_in": "cannot sign in",
+	"settings_edit": "Edit",
+	"settings_your_passkeys": "Your passkeys",
+	"settings_reset_password": "Reset password",
+	"settings_set_password": "Set password",
+	"settings_remove": "Remove",
+	"settings_no_token": "No token.",
+	"settings_token_never_expires": "never expires",
+	"settings_token_expired": "expired",
+	"settings_token_expires_at": "expires",
+	"settings_revoke_token_label": "Revoke token {name} of {user}",
+	"settings_add_token": "Add token",
+	"settings_edit_user_title": "Edit {name}",
+	"settings_name": "Name",
+	"settings_role": "Role",
+	"settings_role_hint": "Admins manage users, tokens and the scanner hosts. Everyone has a library of their own.",
+	"settings_first_password": "First password",
+	"settings_first_password_hint": "At least 12 characters. They sign in with it once, then add a passkey.",
+	"settings_password_again": "Password again",
+	"settings_cancel": "Cancel",
+	"settings_save": "Save",
+	"settings_new_token_for": "New token for {name}",
+	"settings_new_token": "New token",
+	"settings_copy_token_title": "Copy the token now",
+	"settings_copy_token_body": "You will not see it again. violet only keeps a hash of it.",
+	"settings_copy_token": "Copy token",
+	"settings_token_usage": "Send it as the header Authorization: Bearer followed by the token.",
+	"settings_token_name_hint": "The device or script that uses it.",
+	"settings_token_name_placeholder": "scanner",
+	"settings_scope": "Scope",
+	"settings_expires": "Expires",
+	"settings_expires_hint": "At the end of that day. Empty: never.",
+	"settings_done": "Done",
+	"settings_create_token": "Create token",
+	"settings_password_of": "Password of {name}",
+	"settings_password": "Password",
+	"settings_reset_note": "Their sessions opened with the old password end. Tell them the new one in person.",
+	"settings_new_password": "New password",
+	"settings_new_password_hint": "At least 12 characters.",
+	"settings_new_password_again": "New password again",
+	"settings_remove_user_title": "Remove this user?",
+	"settings_remove_user_message": "{name} can no longer sign in: their password, passkeys and tokens stop working. Activity can undo this.",
+	"settings_revoke_token_title": "Revoke this token?",
+	"settings_revoke_token_message": "Anything using the token {name} of {user} stops working. Activity can undo this.",
+	"settings_revoke": "Revoke",
+	"inbox_load_failed": "The status could not be loaded.",
+	"inbox_mail_retry_started": "{account} checks for the mail again now",
+	"inbox_mail_retry_failed": "The mail could not be retried.",
+	"inbox_mail_filed": "filed",
+	"inbox_mail_skipped": "skipped",
+	"inbox_mail_failed": "failed",
+	"inbox_mail_note": "Mailboxes are connectors: they are added and run in {settings}. These are the mails they took last.",
+	"inbox_mail_note_settings_link": "Settings",
+	"inbox_upload_queued": [
+		{
+			"declarations": [
+				"input count",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=one": "{count} file queued for reading",
+				"countPlural=other": "{count} files queued for reading"
+			}
+		}
+	],
+	"inbox_upload_failed": "The upload failed.",
+	"inbox_upload_failed_toast": "{error} Nothing was added; drop the files again to retry.",
+	"inbox_model_vision": "Vision model",
+	"inbox_model_vision_role": "reads scans and photos",
+	"inbox_model_text": "Text model",
+	"inbox_model_text_role": "names and files documents",
+	"inbox_page_title": "Inbox · violet",
+	"inbox_heading": "Inbox",
+	"inbox_uploading": [
+		{
+			"declarations": [
+				"input count",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=one": "Uploading {count} file…",
+				"countPlural=other": "Uploading {count} files…"
+			}
+		}
+	],
+	"inbox_drop_label": "Drop files here, or choose them",
+	"inbox_drop_hint": "Scans, PDFs, photos, office files and emails. violet reads, names and files each one.",
+	"inbox_load_error_title": "The status did not load",
+	"inbox_load_error_description": "{error} Check that the violet server is up, then try again.",
+	"inbox_try_again": "Try again",
+	"inbox_stale_title": "Showing the last known status",
+	"inbox_metric_in_inbox": "In the inbox",
+	"inbox_metric_waiting": "Waiting",
+	"inbox_metric_running": "Being read",
+	"inbox_metric_done": "Done",
+	"inbox_metric_failed": "Failed",
+	"inbox_models_title": "Models",
+	"inbox_model_reachable": "reachable",
+	"inbox_model_unreachable": "unreachable",
+	"inbox_models_unreachable_note": "Files wait in the inbox while a model is unreachable and are read once it answers again.",
+	"inbox_duplicates_title": "Possible duplicates",
+	"inbox_duplicates_summary": [
+		{
+			"declarations": [
+				"input count",
+				"input documents",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=one": "{count} pair of {documents} documents look like copies",
+				"countPlural=other": "{count} pairs of {documents} documents look like copies"
+			}
+		}
+	],
+	"inbox_duplicates_note": "Nothing is merged or deleted until you choose.",
+	"inbox_duplicates_review": "Review",
+	"inbox_failed_title": "Failed",
+	"inbox_failed_empty": "No file has failed. Files that cannot be read are listed here with the reason.",
+	"inbox_failed_no_reason": "No reason was recorded.",
+	"inbox_failed_attempts": [
+		{
+			"declarations": [
+				"input count",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=one": "{count} attempt, last",
+				"countPlural=other": "{count} attempts, last"
+			}
+		}
+	],
+	"inbox_failed_retry_note": "A failed file stays in the inbox. Dropping it here again queues another attempt.",
+	"inbox_mail_title": "Mail",
+	"inbox_recent_mails_title": "Recent mails",
+	"inbox_mail_no_subject": "No subject",
+	"inbox_mail_unknown_sender": "Unknown sender",
+	"inbox_mail_files": "{count} files",
+	"inbox_mail_retry": "Retry",
+	"error_not_found_title": "There is nothing at this address",
+	"error_server_title": "Something went wrong on our side",
+	"error_not_found_description": "The link may be old, or the document may have been moved. Your library is not affected.",
+	"error_server_description": "The page could not be loaded. Nothing you did caused this; trying again usually works.",
+	"error_page_title": "{title} · violet",
+	"error_go_to_search": "Go to search",
+	"error_try_again": "Try again"
+}

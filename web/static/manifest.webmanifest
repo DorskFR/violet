@@ -1,0 +1,13 @@
+{
+	"name": "violet",
+	"short_name": "violet",
+	"description": "Files the documents you drop in its inbox",
+	"start_url": "/",
+	"display": "standalone",
+	"background_color": "#2a2140",
+	"theme_color": "#2a2140",
+	"icons": [
+		{ "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml" },
+		{ "src": "/apple-touch-icon.png", "sizes": "180x180", "type": "image/png" }
+	]
+}

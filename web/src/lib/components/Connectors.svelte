@@ -40,6 +40,7 @@
 		WEEKDAYS,
 	} from '#lib/connectors';
 	import { parseNames } from '#lib/users';
+	import { m } from '#lib/paraglide/messages.js';
 
 	const POLL_MS = 5000;
 	const uid = $props.id();
@@ -61,7 +62,11 @@
 
 	const authTone = { ready: 'ok', needs_code: 'warn', needs_login: 'warn' } as const;
 	const itemTone = { ingested: 'ok', skipped: undefined, failed: 'danger' } as const;
-	const itemLabel = { ingested: 'fetched', skipped: 'skipped', failed: 'failed' } as const;
+	const itemLabel = {
+		ingested: m.connectors_item_fetched,
+		skipped: m.connectors_item_skipped,
+		failed: m.connectors_item_failed,
+	};
 
 	let formOpen = $state(false);
 	let editing = $state<Connector | null>(null);
@@ -90,7 +95,7 @@
 			status = await api.connectors();
 			failure = '';
 		} catch (e) {
-			failure = errorMessage(e, 'The connectors could not be loaded.');
+			failure = errorMessage(e, m.connectors_load_failed());
 		}
 	}
 
@@ -176,21 +181,21 @@
 				const saved = await api.saveConnector(editing.name, input);
 				toasts.ok(
 					saved.auth === 'needs_login' && editing.auth !== 'needs_login'
-						? `${saved.name} is saved and needs to connect again`
-						: `${saved.name} is saved`,
+						? m.connectors_saved_reconnect({ name: saved.name })
+						: m.connectors_saved({ name: saved.name }),
 				);
 			} else {
 				const added = await api.addConnector({ ...input, name: name.trim(), kind: kindName });
 				toasts.ok(
 					signsIn(added.kind)
-						? `${added.name} is added; connect it to sign in`
-						: `${added.name} is added and checks for documents now`,
+						? m.connectors_added_connect({ name: added.name })
+						: m.connectors_added_checking({ name: added.name }),
 				);
 			}
 			formOpen = false;
 			await load();
 		} catch (e) {
-			formFailure = errorMessage(e, 'The connector could not be saved.');
+			formFailure = errorMessage(e, m.connectors_save_failed());
 		} finally {
 			formBusy = false;
 		}
@@ -201,10 +206,10 @@
 		const gone = removing.name;
 		try {
 			await api.removeConnector(gone);
-			toasts.ok(`${gone} is removed`);
+			toasts.ok(m.connectors_removed({ name: gone }));
 			await load();
 		} catch (e) {
-			toasts.error(errorMessage(e, 'The connector could not be removed.'));
+			toasts.error(errorMessage(e, m.connectors_remove_failed()));
 		}
 	}
 
@@ -212,10 +217,10 @@
 		starting = [...starting, connector.name];
 		try {
 			await api.runConnector(connector.name);
-			toasts.ok(`${connector.name} is checking for new documents`);
+			toasts.ok(m.connectors_run_started({ name: connector.name }));
 			await load();
 		} catch (e) {
-			toasts.error(errorMessage(e, 'The run could not be started.'));
+			toasts.error(errorMessage(e, m.connectors_run_failed_to_start()));
 		} finally {
 			starting = starting.filter((name) => name !== connector.name);
 		}
@@ -234,10 +239,10 @@
 		try {
 			const answer = await api.connectConnector(connector.name);
 			if (answer.auth === 'needs_code') askCode(connector.name, answer.prompt);
-			else toasts.ok(`${connector.name} is signed in`);
+			else toasts.ok(m.connectors_signed_in({ name: connector.name }));
 			await load();
 		} catch (e) {
-			toasts.error(errorMessage(e, 'The sign-in failed.'));
+			toasts.error(errorMessage(e, m.connectors_sign_in_failed()));
 		} finally {
 			connecting = connecting.filter((name) => name !== connector.name);
 		}
@@ -246,7 +251,7 @@
 	async function submitCode() {
 		const entered = code.trim();
 		if (!entered) {
-			codeFailure = 'Enter the code the site sent.';
+			codeFailure = m.connectors_code_missing();
 			return;
 		}
 		codeBusy = true;
@@ -254,10 +259,10 @@
 		try {
 			await api.submitConnectorCode(codeFor, entered);
 			codeOpen = false;
-			toasts.ok(`${codeFor} is signed in and checks for documents now`);
+			toasts.ok(m.connectors_code_accepted({ name: codeFor }));
 			await load();
 		} catch (e) {
-			codeFailure = errorMessage(e, 'The code was not accepted.');
+			codeFailure = errorMessage(e, m.connectors_code_rejected());
 		} finally {
 			codeBusy = false;
 		}
@@ -267,10 +272,10 @@
 		refetching = [...refetching, item.id];
 		try {
 			await api.refetchConnectorItem(item.id);
-			toasts.ok(`${item.connector} fetches it again now`);
+			toasts.ok(m.connectors_refetch_started({ name: item.connector }));
 			await load();
 		} catch (e) {
-			toasts.error(errorMessage(e, 'The document could not be fetched again.'));
+			toasts.error(errorMessage(e, m.connectors_refetch_failed()));
 		} finally {
 			refetching = refetching.filter((id) => id !== item.id);
 		}
@@ -279,20 +284,19 @@
 
 <Stack gap="var(--sp-2)">
 	<SectionHeader
-		title="Connectors"
+		title={m.connectors_title()}
 		level={2}
 		size="sm"
 		count={status?.connectors.length || undefined}
 	>
 		{#snippet actions()}
 			<Button size="sm" disabled={kinds.length === 0} onclick={() => openForm(null)}>
-				Add connector
+				{m.connectors_add()}
 			</Button>
 		{/snippet}
 	</SectionHeader>
 	<Text as="p" tone="muted" size="sm">
-		Connectors bring new documents into the inbox on a schedule, from a website they sign in to or
-		from a mailbox, into your own library. The mails a mailbox took are listed on the status page.
+		{m.connectors_intro()}
 	</Text>
 	{#if failure && !status}
 		<Text as="p" tone="danger" size="sm" role="alert">{failure}</Text>
@@ -314,17 +318,17 @@
 							</Text>
 							<Text tone="muted" size="sm">
 								{#if connector.running}
-									Checking now…
+									{m.connectors_checking_now()}
 								{:else if connector.next_run}
-									Next run <Timestamp value={connector.next_run} mode="relative" size="sm" tone="muted" />
+									{m.connectors_next_run()} <Timestamp value={connector.next_run} mode="relative" size="sm" tone="muted" />
 								{:else}
-									No run until it is signed in
+									{m.connectors_no_run_until_signed_in()}
 								{/if}
 								·
 								{#if connector.last_run}
-									last run <Timestamp value={connector.last_run} mode="relative" size="sm" tone="muted" />
+									{m.connectors_last_run()} <Timestamp value={connector.last_run} mode="relative" size="sm" tone="muted" />
 								{:else}
-									never ran
+									{m.connectors_never_ran()}
 								{/if}
 							</Text>
 							<Text tone="muted" size="sm">{runSummary(connector)}</Text>
@@ -340,7 +344,7 @@
 									size="sm"
 									onclick={() => askCode(connector.name, connector.prompt)}
 								>
-									Enter code
+									{m.connectors_enter_code()}
 								</Button>
 							{/if}
 							{#if connector.auth !== 'ready'}
@@ -349,7 +353,7 @@
 									loading={connecting.includes(connector.name)}
 									onclick={() => connect(connector)}
 								>
-									{connector.auth === 'needs_code' ? 'Send a new code' : 'Connect'}
+									{connector.auth === 'needs_code' ? m.connectors_send_new_code() : m.connectors_connect()}
 								</Button>
 							{/if}
 							<Button
@@ -358,37 +362,37 @@
 								loading={connector.running || starting.includes(connector.name)}
 								onclick={() => run(connector)}
 							>
-								Run now
+								{m.connectors_run_now()}
 							</Button>
 							<Button
 								size="sm"
 								variant="ghost"
-								aria-label="Edit {connector.name}"
+								aria-label={m.connectors_edit_named({ name: connector.name })}
 								onclick={() => openForm(connector)}
 							>
-								Edit
+								{m.common_edit()}
 							</Button>
 							<Button
 								size="sm"
 								variant="ghost"
-								aria-label="Remove {connector.name}"
+								aria-label={m.connectors_remove_named({ name: connector.name })}
 								onclick={() => {
 									removing = connector;
 									removeOpen = true;
 								}}
 							>
-								Remove
+								{m.common_remove()}
 							</Button>
 						</div>
 					</li>
 				{/each}
 			</ul>
 		{:else}
-			<Text as="p" tone="muted" size="sm">No connector is added yet.</Text>
+			<Text as="p" tone="muted" size="sm">{m.connectors_none()}</Text>
 		{/if}
 
 		{#if status.items.length > 0}
-			<SectionHeader title="Recent documents" level={3} size="sm" count={status.items.length} />
+			<SectionHeader title={m.connectors_recent_documents()} level={3} size="sm" count={status.items.length} />
 			<ul class="plain-list rows">
 				{#each status.items as item (item.id)}
 					<li>
@@ -405,14 +409,14 @@
 							{/if}
 						</div>
 						<div class="buttons">
-							<Badge tone={itemTone[item.status]} size="sm">{itemLabel[item.status]}</Badge>
+							<Badge tone={itemTone[item.status]} size="sm">{itemLabel[item.status]()}</Badge>
 							<Button
 								size="sm"
 								loading={refetching.includes(item.id)}
-								aria-label="Fetch {item.title || item.remote_id} again"
+								aria-label={m.connectors_fetch_again_named({ name: item.title || item.remote_id })}
 								onclick={() => refetch(item)}
 							>
-								Fetch again
+								{m.connectors_fetch_again()}
 							</Button>
 						</div>
 					</li>
@@ -473,10 +477,10 @@
 								size="sm"
 								variant="ghost"
 								disabled={entries(values, option.name).length <= option.min}
-								aria-label="Remove {item} {at + 1}"
+								aria-label={m.connectors_remove_entry({ item, number: at + 1 })}
 								onclick={() => entries(values, option.name).splice(at, 1)}
 							>
-								Remove
+								{m.common_remove()}
 							</Button>
 						</div>
 						<div class="entry-fields">
@@ -489,7 +493,7 @@
 						size="sm"
 						onclick={() => entries(values, option.name).push(optionValues(option.fields))}
 					>
-						Add {item}
+						{m.connectors_add_entry({ item })}
 					</Button>
 				</div>
 			</div>
@@ -497,7 +501,7 @@
 			<Field
 				label={option.label}
 				for={id}
-				hint={option.type === 'text_list' ? [option.help, 'Separated by commas.'].filter(Boolean).join(' ') : hint}
+				hint={option.type === 'text_list' ? [option.help, m.common_separated_by_commas()].filter(Boolean).join(' ') : hint}
 			>
 				<Input
 					{id}
@@ -518,20 +522,20 @@
 
 <Modal
 	bind:open={formOpen}
-	title={editing ? `Edit ${editing.name}` : 'Add connector'}
+	title={editing ? m.connectors_edit_named({ name: editing.name }) : m.connectors_add()}
 	busy={formBusy}
 >
 	{#snippet body()}
 		<Stack gap="var(--sp-3)">
 			{#if !editing}
 				<Field
-					label="Name"
+					label={m.connectors_name()}
 					for="{uid}-name"
-					hint="Letters, digits, '-', '_' or '.'. It cannot be changed later."
+					hint={m.connectors_name_hint()}
 				>
-					<Input id="{uid}-name" bind:value={name} placeholder="payslips" autocomplete="off" />
+					<Input id="{uid}-name" bind:value={name} placeholder={m.connectors_name_placeholder()} autocomplete="off" />
 				</Field>
-				<Field label="Kind" for="{uid}-kind">
+				<Field label={m.connectors_kind()} for="{uid}-kind">
 					<Select
 						id="{uid}-kind"
 						value={kindName}
@@ -541,41 +545,41 @@
 				</Field>
 			{/if}
 			<Field
-				label="Username"
+				label={m.connectors_username()}
 				for="{uid}-username"
 				hint={kind?.signs_in === false
-					? 'What the mailbox signs in with.'
-					: 'What you sign in to the site with.'}
+					? m.connectors_username_hint_mailbox()
+					: m.connectors_username_hint_site()}
 			>
 				<Input id="{uid}-username" bind:value={username} autocomplete="off" />
 			</Field>
 			<Field
-				label="Password"
+				label={m.connectors_password()}
 				for="{uid}-password"
 				hint={editing
-					? 'A password is set and is never shown. Leave this empty to keep it.'
-					: 'Kept on the server and never shown again.'}
+					? m.connectors_password_hint_set()
+					: m.connectors_password_hint_new()}
 			>
 				<Input
 					id="{uid}-password"
 					type="password"
 					bind:value={password}
-					placeholder={editing ? 'Unchanged' : ''}
+					placeholder={editing ? m.connectors_password_unchanged() : ''}
 					autocomplete="new-password"
 				/>
 			</Field>
 			{#if editing && kind?.signs_in !== false}
 				<Text as="p" tone="muted" size="sm">
-					A new username or password signs the connector out: it needs Connect again.
+					{m.connectors_credentials_change_note()}
 				</Text>
 			{/if}
 
-			<Field label="Runs" for="{uid}-every">
+			<Field label={m.connectors_runs()} for="{uid}-every">
 				<Select id="{uid}-every" bind:value={schedule.every} options={FREQUENCIES} />
 			</Field>
 			<div class="pair">
 				{#if schedule.every === 'interval'}
-					<Field label="Every" for="{uid}-count">
+					<Field label={m.connectors_every()} for="{uid}-count">
 						<Input
 							id="{uid}-count"
 							type="number"
@@ -584,16 +588,16 @@
 							bind:value={schedule.count}
 						/>
 					</Field>
-					<Field label="Unit" for="{uid}-unit">
+					<Field label={m.connectors_unit()} for="{uid}-unit">
 						<Select id="{uid}-unit" bind:value={schedule.unit} options={INTERVAL_UNITS} />
 					</Field>
 				{:else}
 					{#if schedule.every === 'weekly'}
-						<Field label="Day" for="{uid}-weekday">
+						<Field label={m.connectors_day()} for="{uid}-weekday">
 							<Select id="{uid}-weekday" bind:value={schedule.weekday} options={WEEKDAYS} />
 						</Field>
 					{:else if schedule.every === 'monthly'}
-						<Field label="Day of the month" for="{uid}-month-day" hint="1 to 28.">
+						<Field label={m.connectors_day_of_month()} for="{uid}-month-day" hint={m.connectors_day_of_month_hint()}>
 							<Input
 								id="{uid}-month-day"
 								type="number"
@@ -604,10 +608,10 @@
 							/>
 						</Field>
 					{/if}
-					<Field label="At" for="{uid}-at">
+					<Field label={m.connectors_at()} for="{uid}-at">
 						<Input id="{uid}-at" type="time" bind:value={schedule.at} />
 					</Field>
-					<Field label="UTC offset" for="{uid}-offset" hint="Of that time, such as +09:00.">
+					<Field label={m.connectors_utc_offset()} for="{uid}-offset" hint={m.connectors_utc_offset_hint()}>
 						<Input id="{uid}-offset" bind:value={utcOffset} mono autocomplete="off" />
 					</Field>
 				{/if}
@@ -616,16 +620,16 @@
 			{@render fields(kind?.options ?? [], options, '')}
 
 			<Field
-				label="Area"
+				label={m.connectors_area()}
 				for="{uid}-area"
-				hint="Where its documents are filed. Empty: wherever each document belongs."
+				hint={m.connectors_area_hint()}
 			>
 				<Input id="{uid}-area" bind:value={area} list="{uid}-areas" autocomplete="off" />
 			</Field>
 			<datalist id="{uid}-areas">
 				{#each knownAreas as known (known)}<option value={known}></option>{/each}
 			</datalist>
-			<Field label="Tags" for="{uid}-tags" hint="Added to each document, separated by commas.">
+			<Field label={m.connectors_tags()} for="{uid}-tags" hint={m.connectors_tags_hint()}>
 				<Input id="{uid}-tags" bind:value={tags} autocomplete="off" />
 			</Field>
 			{#if formFailure}
@@ -634,32 +638,32 @@
 		</Stack>
 	{/snippet}
 	{#snippet footer()}
-		<Button onclick={() => (formOpen = false)} disabled={formBusy}>Cancel</Button>
+		<Button onclick={() => (formOpen = false)} disabled={formBusy}>{m.common_cancel()}</Button>
 		<Button variant="primary" loading={formBusy} onclick={saveForm}>
-			{editing ? 'Save' : 'Add connector'}
+			{editing ? m.common_save() : m.connectors_add()}
 		</Button>
 	{/snippet}
 </Modal>
 
 <ConfirmModal
 	bind:open={removeOpen}
-	title="Remove this connector?"
+	title={m.connectors_remove_title()}
 	message={removing
-		? `${removing.name} stops fetching, and its username, password and saved sign-in are deleted. The documents it fetched stay.`
+		? m.connectors_remove_message({ name: removing.name })
 		: ''}
-	confirmLabel="Remove"
+	confirmLabel={m.common_remove()}
 	tone="danger"
 	onconfirm={remove}
 />
 
-<Modal bind:open={codeOpen} title="Code for {codeFor}" busy={codeBusy}>
+<Modal bind:open={codeOpen} title={m.connectors_code_title({ name: codeFor })} busy={codeBusy}>
 	{#snippet body()}
 		<Stack gap="var(--sp-3)">
 			<Text as="p" tone="muted" size="sm">
-				{prompt || 'The site sent a code to finish the sign-in.'}
+				{prompt || m.connectors_code_prompt_default()}
 			</Text>
-			<Text as="p" tone="muted" size="sm">The code can be entered for 15 minutes.</Text>
-			<Field label="Code" for="{uid}-code">
+			<Text as="p" tone="muted" size="sm">{m.connectors_code_validity()}</Text>
+			<Field label={m.connectors_code()} for="{uid}-code">
 				<Input
 					id="{uid}-code"
 					bind:value={code}
@@ -677,8 +681,8 @@
 		</Stack>
 	{/snippet}
 	{#snippet footer()}
-		<Button onclick={() => (codeOpen = false)} disabled={codeBusy}>Cancel</Button>
-		<Button variant="primary" loading={codeBusy} onclick={submitCode}>Sign in</Button>
+		<Button onclick={() => (codeOpen = false)} disabled={codeBusy}>{m.common_cancel()}</Button>
+		<Button variant="primary" loading={codeBusy} onclick={submitCode}>{m.connectors_sign_in()}</Button>
 	{/snippet}
 </Modal>
 

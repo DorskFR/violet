@@ -1,3 +1,4 @@
+import { m } from '#lib/paraglide/messages.js';
 export function currencyDigits(currency: string): number {
 	try {
 		return (
@@ -83,7 +84,7 @@ export function formatBytes(bytes: number): string {
 }
 
 export function pageCount(pages: number): string {
-	return pages === 1 ? '1 page' : `${pages} pages`;
+	return m.format_page_count({ count: pages });
 }
 
 export function fileName(path: string): string {

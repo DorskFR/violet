@@ -80,6 +80,7 @@ async fn reading_again_refiles_the_document_whole_and_undo_puts_it_back() {
 	let (harness, id, pdf) = filed(&fake).await;
 	let before = ops::document(&harness.app, id).unwrap();
 
+	harness.clock.advance(time::Duration::seconds(1));
 	let changed = pipeline::reanalyze(&harness.app, id).await.unwrap();
 	assert_eq!(changed.result.path, PathBuf::from(REFILED));
 	assert_eq!(harness.paths(), [REFILED]);

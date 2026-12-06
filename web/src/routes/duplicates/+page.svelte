@@ -40,6 +40,7 @@
 	} from '#lib/duplicates';
 	import { formatBytes, formatDate, pageCount } from '#lib/format';
 	import { revision } from '#lib/library';
+	import { m } from '#lib/paraglide/messages.js';
 	import { announce } from '#lib/undo';
 
 	let pairs = $state<DuplicatePair[] | null>(null);
@@ -53,7 +54,7 @@
 			pairs = (await api.duplicates()).pairs;
 			error = '';
 		} catch (e) {
-			error = errorMessage(e, 'The possible duplicates could not be loaded.');
+			error = errorMessage(e, m.duplicates_load_failed());
 		}
 	}
 
@@ -77,9 +78,9 @@
 		try {
 			const { entry } = await api.notDuplicate(a.id, b.id);
 			pairs = withoutPair(pairs ?? [], a.id, b.id);
-			announce(undoable, 'Marked as not duplicates', entry, refresh);
+			announce(undoable, m.duplicates_marked_not_duplicates(), entry, refresh);
 		} catch (e) {
-			toasts.error(errorMessage(e, 'The pair could not be dismissed.'));
+			toasts.error(errorMessage(e, m.duplicates_dismiss_failed()));
 		} finally {
 			busy = busy.filter((k) => k !== key);
 		}
@@ -95,7 +96,7 @@
 		const { keep: kept, drop } = choice;
 		const { entry } = await api.remove(drop.id);
 		pairs = withoutDocument(pairs ?? [], drop.id);
-		announce(undoable, `Kept "${kept.title}", deleted the other`, entry, refresh);
+		announce(undoable, m.duplicates_kept_one({ title: kept.title }), entry, refresh);
 	}
 
 	const documents = $derived(pairs ? documentCount(pairs) : 0);
@@ -103,19 +104,23 @@
 	function rows(copy: DuplicateCopy, differs: Field[], filed: KeyValueRow['value']): KeyValueRow[] {
 		const tone = (field: Field) => (differs.includes(field) ? ('warn' as const) : undefined);
 		return [
-			{ label: 'Filed', value: filed },
-			{ label: 'From', value: origins(copy).join(', ') || 'Unknown' },
-			{ label: 'Size', value: copy.size === null ? 'Unknown' : formatBytes(copy.size), tone: tone('size') },
-			{ label: 'Pages', value: pageCount(copy.pages), tone: tone('pages') },
-			{ label: 'Area', value: copy.area, tone: tone('area') },
-			{ label: 'Issuer', value: copy.issuer ?? 'None', tone: tone('issuer') },
-			{ label: 'Date', value: formatDate(copy.date) || 'None', tone: tone('date') },
+			{ label: m.duplicates_row_filed(), value: filed },
+			{ label: m.duplicates_row_from(), value: origins(copy).join(', ') || m.duplicates_unknown() },
+			{
+				label: m.duplicates_row_size(),
+				value: copy.size === null ? m.duplicates_unknown() : formatBytes(copy.size),
+				tone: tone('size'),
+			},
+			{ label: m.duplicates_row_pages(), value: pageCount(copy.pages), tone: tone('pages') },
+			{ label: m.duplicates_row_area(), value: copy.area, tone: tone('area') },
+			{ label: m.duplicates_row_issuer(), value: copy.issuer ?? m.duplicates_none(), tone: tone('issuer') },
+			{ label: m.duplicates_row_date(), value: formatDate(copy.date) || m.duplicates_none(), tone: tone('date') },
 		];
 	}
 </script>
 
 <svelte:head>
-	<title>Possible duplicates · violet</title>
+	<title>{m.duplicates_page_title()}</title>
 </svelte:head>
 
 {#snippet side(copy: DuplicateCopy, other: DuplicateCopy, differs: Field[], pending: boolean)}
@@ -125,7 +130,7 @@
 		</span>
 	{/snippet}
 	<div class="side">
-		<a class="thumb" href={resolve('/documents/[id]', { id: copy.id })} aria-label={`Open ${copy.title}`}>
+		<a class="thumb" href={resolve('/documents/[id]', { id: copy.id })} aria-label={m.duplicates_open_label({ title: copy.title })}>
 			<Artwork
 				src={hasPages(copy) ? pageUrl(copy.id, 1, 240) : undefined}
 				srcset={hasPages(copy) ? pageSrcset(copy.id, 1, [240, 480]) : undefined}
@@ -146,27 +151,25 @@
 			<Text tone="muted" size="sm" wrap="anywhere">{copy.path}</Text>
 			<KeyValue dense rows={rows(copy, differs, filed)} />
 			<div>
-				<Button size="sm" disabled={pending} onclick={() => keep(copy, other)}>Keep this one</Button>
+				<Button size="sm" disabled={pending} onclick={() => keep(copy, other)}>{m.duplicates_keep_this()}</Button>
 			</div>
 		</div>
 	</div>
 {/snippet}
 
 <div class="page narrow">
-	<Heading level={1} size="lg">Possible duplicates</Heading>
+	<Heading level={1} size="lg">{m.duplicates_heading()}</Heading>
 	<Text as="p" tone="muted" size="sm">
-		The same file filed twice, or documents with the same issuer, date and type whose text and
-		numbers match. Differences between the two copies are highlighted. Nothing is merged or
-		deleted unless you choose: keeping one deletes the other, which Activity can bring back.
+		{m.duplicates_intro()}
 	</Text>
 
 	{#if error && !pairs}
 		<EmptyState
 			tone="danger"
 			icon="alert-circle"
-			title="The possible duplicates did not load"
-			description="{error} Check that the violet server is up, then try again."
-			actionLabel="Try again"
+			title={m.duplicates_load_error_title()}
+			description={m.duplicates_load_error_description({ error })}
+			actionLabel={m.duplicates_try_again()}
 			onAction={load}
 		/>
 	{:else if !pairs}
@@ -176,12 +179,12 @@
 	{:else if pairs.length === 0}
 		<EmptyState
 			icon="check-circle"
-			title="No possible duplicates"
-			description="Copies of a document filed twice show up here for review."
+			title={m.duplicates_empty_title()}
+			description={m.duplicates_empty_description()}
 		/>
 	{:else}
 		<Text tone="muted" size="sm">
-			{pairs.length === 1 ? '1 pair' : `${pairs.length} pairs`} · {documents} documents
+			{m.duplicates_summary({ count: pairs.length, documents })}
 		</Text>
 		<ul class="plain-list pairs">
 			{#each pairs as pair (pairKey(pair))}
@@ -196,18 +199,18 @@
 					<div class="foot">
 						<div class="verdict">
 							{#if sameFile(pair)}
-								<Badge size="sm" tone="warn" icon="copy">Identical file</Badge>
+								<Badge size="sm" tone="warn" icon="copy">{m.duplicates_identical_file()}</Badge>
 							{:else}
-								<Badge size="sm" tone="warn" icon="copy">Possible duplicate</Badge>
+								<Badge size="sm" tone="warn" icon="copy">{m.duplicates_possible_duplicate()}</Badge>
 							{/if}
 							<Text tone="muted" size="sm">
 								{differs.length
-									? `Differ in ${differs.join(', ')}`
-									: 'Same title, area, issuer, date, pages and size'}
+									? m.duplicates_differ_in({ fields: differs.join(', ') })
+									: m.duplicates_same_everything()}
 							</Text>
 						</div>
 						<Button size="sm" variant="ghost" loading={pending} onclick={() => dismiss(pair)}>
-							Not a duplicate
+							{m.duplicates_not_a_duplicate()}
 						</Button>
 					</div>
 				</li>
@@ -219,10 +222,10 @@
 {#if choice}
 	<ConfirmModal
 		bind:open={confirming}
-		title="Delete the other copy?"
-		message={`"${choice.drop.title}" (${choice.drop.path}) leaves the library and the search. The file is kept in the originals folder, and Activity can bring it back.`}
+		title={m.duplicates_delete_other_title()}
+		message={m.duplicates_delete_other_message({ title: choice.drop.title, path: choice.drop.path })}
 		tone="danger"
-		confirmLabel="Delete the other"
+		confirmLabel={m.duplicates_delete_other_confirm()}
 		onconfirm={removeOther}
 	/>
 {/if}

@@ -580,6 +580,7 @@ fn connectors(harness: &Harness) -> Arc<Connectors> {
 	let connectors = Connectors::open(
 		violet::connectors::kinds::builtin(),
 		&harness.app.library.connectors_path(),
+		harness.app.clock(),
 	)
 	.unwrap();
 	assert!(harness.app.set_connectors(connectors.clone()).is_ok());
@@ -896,6 +897,7 @@ async fn each_user_sees_and_touches_only_the_mailboxes_and_mails_of_their_librar
 			let connectors = Connectors::open(
 				violet::connectors::kinds::builtin(),
 				&library.library.connectors_path(),
+				library.clock(),
 			)
 			.unwrap();
 			assert!(library.set_connectors(connectors.clone()).is_ok());

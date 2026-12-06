@@ -4,6 +4,7 @@ import type {
 	RegistrationResponseJSON,
 	SignInChallenge,
 } from '@dorsk/kagi';
+import { m } from '#lib/paraglide/messages.js';
 
 export type TextSource = 'layer' | 'ocr' | 'extracted' | 'none';
 
@@ -440,7 +441,7 @@ function retryAfter(res: Response): number | null {
 }
 
 export async function parseError(res: Response): Promise<ApiError> {
-	const fallback = res.statusText || `Request failed (${res.status})`;
+	const fallback = res.statusText || m.api_request_failed({ status: res.status });
 	const wait = retryAfter(res);
 	const text = await res.text().catch(() => '');
 	if (!text) return new ApiError(res.status, fallback, wait);
@@ -481,7 +482,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 	try {
 		res = await fetch(path, init);
 	} catch {
-		throw new ApiError(0, 'The server could not be reached.');
+		throw new ApiError(0, m.api_unreachable());
 	}
 	if (!res.ok) {
 		if (res.status === 401 && !path.startsWith('/api/auth/') && path !== '/api/auth') {

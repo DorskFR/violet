@@ -368,7 +368,7 @@ pub fn add_token(
 	expires: Option<OffsetDateTime>,
 ) -> Result<(String, Entry)> {
 	valid_name("token", name)?;
-	if expires.is_some_and(|expires| expires <= OffsetDateTime::now_utc()) {
+	if expires.is_some_and(|expires| expires <= app.now()) {
 		return Err(Error::Invalid("the expiry is in the past".into()));
 	}
 	let (secret, sha256) = new_token();

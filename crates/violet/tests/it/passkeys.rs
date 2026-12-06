@@ -1032,10 +1032,11 @@ async fn adding_a_passkey_needs_a_recent_sign_in() {
 		.as_str()
 		.unwrap()
 		.to_string();
-	let now = time::OffsetDateTime::now_utc().unix_timestamp();
+	let now = api.harness.app.now().unix_timestamp();
 	let session = |signed_in: i64| {
 		let (cookie, session) = login::open_session(
 			sessions,
+			now,
 			"alex",
 			password_credential(&password),
 			"test".into(),

@@ -1,3 +1,4 @@
+import { m } from '#lib/paraglide/messages.js';
 import { ApiError, type AuthState, type Me } from './api';
 
 /** A same-origin path to go back to after signing in; anything else goes to the search. */
@@ -18,17 +19,17 @@ export function loginHref(current: string): string {
 /** The same rules as the server: 12 to 1024 bytes, not the user name. */
 export function passwordProblem(password: string, name: string, confirm?: string): string | null {
 	const bytes = new TextEncoder().encode(password).length;
-	if (bytes < 12) return 'A password needs at least 12 characters.';
-	if (bytes > 1024) return 'A password can be at most 1024 bytes long.';
-	if (password === name.trim()) return 'The password cannot be the user name.';
-	if (confirm !== undefined && confirm !== password) return 'The two passwords differ.';
+	if (bytes < 12) return m.auth_password_too_short();
+	if (bytes > 1024) return m.auth_password_too_long();
+	if (password === name.trim()) return m.auth_password_is_name();
+	if (confirm !== undefined && confirm !== password) return m.auth_passwords_differ();
 	return null;
 }
 
 export function waitMessage(seconds: number | null): string {
-	if (seconds === null) return 'Too many attempts. Wait a while before trying again.';
-	if (seconds < 90) return `Too many attempts. Try again in ${Math.max(1, seconds)} seconds.`;
-	return `Too many attempts. Try again in ${Math.ceil(seconds / 60)} minutes.`;
+	if (seconds === null) return m.auth_too_many_attempts_wait();
+	if (seconds < 90) return m.auth_too_many_attempts_seconds({ count: Math.max(1, seconds) });
+	return m.auth_too_many_attempts_minutes({ count: Math.ceil(seconds / 60) });
 }
 
 export function signInError(e: unknown, fallback: string): string {
@@ -42,12 +43,9 @@ export function hasSession(me: Me | null): boolean {
 
 export type Login = Pick<AuthState, 'mode' | 'setup'>;
 
-export function signInEntry(
-	login: Login | null,
-	me: Me | null,
-): 'Create account' | 'Sign in' | null {
+export function signInEntry(login: Login | null, me: Me | null): string | null {
 	if (!login || login.mode === 'off' || hasSession(me)) return null;
-	return login.setup ? 'Create account' : 'Sign in';
+	return login.setup ? m.auth_create_account() : m.auth_sign_in();
 }
 
 /** While nobody can sign in, every page leads to creating the first account. */

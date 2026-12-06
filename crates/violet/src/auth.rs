@@ -16,7 +16,7 @@ use axum::http::header::{AUTHORIZATION, COOKIE};
 use kagi::{Kagi, Passkey, Settings, Url};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
-use violet_core::{Sessions, hash};
+use violet_core::{Clock, Sessions, hash};
 
 use crate::login::{self, Login};
 use crate::{Error, Result};
@@ -643,6 +643,7 @@ pub struct Auth {
 	passkeys: OnceLock<Result<Kagi<String>, String>>,
 	setup_token: Mutex<Option<String>>,
 	pub login: Login,
+	clock: Arc<dyn Clock>,
 }
 
 /// The session token a request carries in its cookie.
@@ -659,7 +660,7 @@ pub fn session_cookie(headers: &HeaderMap) -> Option<&str> {
 }
 
 impl Auth {
-	pub fn new(root: &Path) -> Self {
+	pub fn new(root: &Path, clock: Arc<dyn Clock>) -> Self {
 		Self {
 			root: root.to_path_buf(),
 			config: OnceLock::new(),
@@ -669,7 +670,12 @@ impl Auth {
 			passkeys: OnceLock::new(),
 			setup_token: Mutex::new(None),
 			login: Login::default(),
+			clock,
 		}
+	}
+
+	pub fn now(&self) -> OffsetDateTime {
+		self.clock.now()
 	}
 
 	pub fn root(&self) -> &Path {
@@ -842,10 +848,7 @@ impl Auth {
 				else {
 					return Err(Error::Unauthorized("the token is not valid".into()));
 				};
-				if token
-					.expires
-					.is_some_and(|expires| expires <= OffsetDateTime::now_utc())
-				{
+				if token.expires.is_some_and(|expires| expires <= self.now()) {
 					return Err(Error::Unauthorized(format!(
 						"the token {} expired",
 						token.name
@@ -868,7 +871,7 @@ impl Auth {
 		let Some(session) = sessions.get(&hash)? else {
 			return Ok(None);
 		};
-		let now = OffsetDateTime::now_utc().unix_timestamp();
+		let now = self.now().unix_timestamp();
 		let account = users
 			.get(&session.user)
 			.filter(|account| account.holds(&session.credential));

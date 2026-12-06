@@ -18,6 +18,7 @@
 	import DocumentRow from '#lib/components/DocumentRow.svelte';
 	import FacetFilters from '#lib/components/FacetFilters.svelte';
 	import { revision } from '#lib/library';
+	import { m } from '#lib/paraglide/messages.js';
 	import {
 		activeFilters,
 		EMPTY_FILTERS,
@@ -80,7 +81,7 @@
 			phase = 'idle';
 		} catch (e) {
 			if (id !== request) return;
-			error = errorMessage(e, 'The search could not be run.');
+			error = errorMessage(e, m.search_error_fallback());
 			phase = 'error';
 		}
 	}
@@ -153,26 +154,26 @@
 		total === null
 			? ''
 			: partial
-				? `Partial matches: ${total} ${total === 1 ? 'document has' : 'documents have'} some of the words`
+				? m.search_heading_partial({ count: total })
 				: filtering
-					? `${total} ${total === 1 ? 'document' : 'documents'}`
-					: `${total} ${total === 1 ? 'document' : 'documents'}, newest first`,
+					? m.search_heading_filtered({ count: total })
+					: m.search_heading_all({ count: total }),
 	);
 </script>
 
 <svelte:head>
-	<title>{filters.q ? `${filters.q} · violet` : 'violet'}</title>
+	<title>{filters.q ? m.search_title_query({ query: filters.q }) : 'violet'}</title>
 </svelte:head>
 
 <svelte:window {onkeydown} />
 
 <div class="page search">
 	{#if mq.lg}
-		<aside class="facets" aria-label="Filters">
+		<aside class="facets" aria-label={m.search_filters_label()}>
 			<FacetFilters {filters} {facets} onchange={(next) => apply(next)} />
 		</aside>
 	{/if}
-	<section class="results" aria-label="Documents">
+	<section class="results" aria-label={m.search_results_label()}>
 		<div class="searchbar">
 			<Input
 				enterkeyhint="search"
@@ -181,8 +182,8 @@
 				clearable
 				autocomplete="off"
 				spellcheck={false}
-				placeholder="Search titles, issuers and page text"
-				aria-label="Search documents"
+				placeholder={m.search_input_placeholder()}
+				aria-label={m.search_input_label()}
 				aria-keyshortcuts="/"
 				bind:value={text}
 				bind:el={searchEl}
@@ -191,7 +192,9 @@
 				onenter={() => apply({ ...filters, q: text }, true)}
 			/>
 			{#if !mq.lg}
-				<Button onclick={() => (drawer = true)} count={active.length || undefined}>Filters</Button>
+				<Button onclick={() => (drawer = true)} count={active.length || undefined}>
+					{m.search_filters_label()}
+				</Button>
 			{/if}
 		</div>
 
@@ -202,8 +205,8 @@
 					size="sm"
 					tone="violet"
 					removable
-					title="Read from the search text"
-					actionLabel="Search {chip.label} as words"
+					title={m.search_chip_read_title()}
+					actionLabel={m.search_chip_as_words({ label: chip.label })}
 					onremove={() => apply({ ...filters, q: chip.q })}
 				>
 					{chip.label}
@@ -213,7 +216,7 @@
 				<Badge
 					size="sm"
 					removable
-					actionLabel="Remove filter {f.label}"
+					actionLabel={m.search_remove_filter({ label: f.label })}
 					onremove={() => apply(f.cleared)}
 				>
 					{f.label}
@@ -221,13 +224,13 @@
 			{/each}
 			{#if active.length > 1}
 				<Button variant="link" size="sm" href={href({ ...EMPTY_FILTERS, q: filters.q })}>
-					Clear filters
+					{m.search_clear_filters()}
 				</Button>
 			{/if}
 		</div>
 
 		{#if phase === 'loading' && hits.length === 0}
-			<ul class="plain-list" aria-busy="true" aria-label="Loading documents">
+			<ul class="plain-list" aria-busy="true" aria-label={m.search_loading_label()}>
 				{#each { length: 8 } as _, i (i)}
 					<li class="placeholder">
 						<Skeleton width="3.25rem" aspect="210/297" />
@@ -239,29 +242,29 @@
 			<EmptyState
 				tone="danger"
 				icon="alert-circle"
-				title="The search did not run"
-				description="{error} Check that the violet server is up, then try again."
-				actionLabel="Try again"
+				title={m.search_error_title()}
+				description={m.search_error_description({ error })}
+				actionLabel={m.search_try_again()}
 				onAction={() => load(0)}
 			/>
 		{:else if hits.length === 0 && filtering}
 			<EmptyState
 				icon="search"
-				title="No document matches"
-				description="Try fewer words or remove a filter. Words match from their start, and quotes keep a phrase together."
+				title={m.search_no_match_title()}
+				description={m.search_no_match_description()}
 			>
 				{#snippet action()}
-					<Button href={resolve('/')}>Show all documents</Button>
+					<Button href={resolve('/')}>{m.search_show_all_documents()}</Button>
 				{/snippet}
 			</EmptyState>
 		{:else if hits.length === 0}
 			<EmptyState
 				icon="folder"
-				title="The library is empty"
-				description="Drop scans, PDFs or photos into the inbox and violet reads, names and files them here."
+				title={m.search_empty_title()}
+				description={m.search_empty_description()}
 			>
 				{#snippet action()}
-					<Button href={resolve('/status')}>Upload files</Button>
+					<Button href={resolve('/status')}>{m.search_upload_files()}</Button>
 				{/snippet}
 			</EmptyState>
 		{:else}
@@ -275,7 +278,7 @@
 					<LoadMore
 						state={moreState}
 						onload={() => (phase === 'error' ? load(hits.length) : loadMore())}
-						label="Show more documents"
+						label={m.search_show_more()}
 					/>
 				{/if}
 			</div>
@@ -284,14 +287,14 @@
 </div>
 
 {#if !mq.lg}
-	<Drawer bind:open={drawer} side="bottom" title="Filters">
+	<Drawer bind:open={drawer} side="bottom" title={m.search_filters_label()}>
 		<FacetFilters {filters} {facets} onchange={(next) => apply(next)} />
 		{#snippet footer()}
 			<Button href={href({ ...EMPTY_FILTERS, q: filters.q })} disabled={active.length === 0}>
-				Clear
+				{m.search_clear()}
 			</Button>
 			<Button variant="primary" onclick={() => (drawer = false)}>
-				Show {total ?? ''} {total === 1 ? 'document' : 'documents'}
+				{total === null ? m.search_drawer_show_pending() : m.search_drawer_show({ count: total })}
 			</Button>
 		{/snippet}
 	</Drawer>
@@ -305,8 +308,8 @@
 	}
 	.facets {
 		position: sticky;
-		top: calc(var(--shell-header-h, var(--header-h)) + var(--sp-4));
-		max-block-size: calc(100dvh - var(--shell-header-h, var(--header-h)) - var(--sp-8));
+		top: calc(var(--header-h) + var(--safe-top) + var(--sp-4));
+		max-block-size: calc(100dvh - var(--header-h) - var(--safe-top) - var(--sp-8));
 		overflow-y: auto;
 	}
 	.results {

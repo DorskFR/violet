@@ -3,8 +3,9 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
+use time::OffsetDateTime;
 use tokio::sync::{Notify, Semaphore};
-use violet_core::{Index, Journal, Library};
+use violet_core::{Clock, Index, Journal, Library, SystemClock};
 use violet_model::{Client, ModelConfig};
 
 use crate::cache::PageCache;
@@ -51,11 +52,12 @@ pub struct Shared {
 	pub jobs: Arc<Semaphore>,
 	pub auth: Arc<crate::auth::Auth>,
 	pub scans: Arc<crate::scan::Scans>,
+	pub clock: Arc<dyn Clock>,
 	model_status: Arc<Mutex<Option<(Instant, ModelStatus)>>>,
 }
 
 impl Shared {
-	pub fn new(root: &Path, models: Models) -> Result<Self> {
+	pub fn new(root: &Path, models: Models, clock: Arc<dyn Clock>) -> Result<Self> {
 		let client = |config: Option<ModelConfig>| {
 			config
 				.map(|config| Client::new(config).map(Arc::new))
@@ -68,8 +70,12 @@ impl Shared {
 			pages: Arc::new(PageCache::new(PAGE_CACHE_BYTES)),
 			renders: Arc::new(Semaphore::new(CONCURRENT_RENDERS)),
 			jobs: Arc::new(Semaphore::new(CONCURRENT_JOBS)),
-			auth: Arc::new(crate::auth::Auth::new(root)),
-			scans: Arc::default(),
+			auth: Arc::new(crate::auth::Auth::new(root, clock.clone())),
+			scans: Arc::new(crate::scan::Scans::new(
+				crate::scan::SESSION_IDLE,
+				clock.clone(),
+			)),
+			clock,
 			model_status: Arc::default(),
 		})
 	}
@@ -130,14 +136,22 @@ impl App {
 	pub fn open(root: impl Into<PathBuf>, models: Models) -> Result<Arc<Self>> {
 		let library = Library::open(root)?;
 		let lock = lock_root(library.root())?;
-		let shared = Shared::new(library.root(), models)?;
+		let shared = Shared::new(library.root(), models, Arc::new(SystemClock))?;
 		Self::start(None, library, shared, true, Some(lock))
 	}
 
 	pub fn open_read_only(root: impl Into<PathBuf>, models: Models) -> Result<Arc<Self>> {
 		let library = Library::open(root)?;
-		let shared = Shared::new(library.root(), models)?;
+		let shared = Shared::new(library.root(), models, Arc::new(SystemClock))?;
 		Self::start(None, library, shared, false, None)
+	}
+
+	pub fn now(&self) -> OffsetDateTime {
+		self.shared.clock.now()
+	}
+
+	pub fn clock(&self) -> Arc<dyn Clock> {
+		self.shared.clock.clone()
 	}
 
 	pub fn tenant(user: &str, root: PathBuf, shared: Shared, locked: bool) -> Result<Arc<Self>> {

@@ -1,3 +1,4 @@
+import { m } from '#lib/paraglide/messages.js';
 import type { DuplicateCopy, DuplicatePair, Hit } from './api';
 
 export function pairKey([a, b]: DuplicatePair): string {
@@ -40,9 +41,20 @@ export function sameFile([a, b]: DuplicatePair): boolean {
 export function origins(copy: Pick<DuplicateCopy, 'sources'>): string[] {
 	const seen = new Set<string>();
 	for (const { original_name, mail, connector } of copy.sources) {
-		if (mail) seen.add(`Mail to ${mail.account}: ${mail.subject?.trim() || 'no subject'}`);
+		if (mail)
+			seen.add(
+				m.duplicates_lib_origin_mail({
+					account: mail.account,
+					subject: mail.subject?.trim() || m.duplicates_lib_no_subject(),
+				}),
+			);
 		else if (connector)
-			seen.add(`Fetched by ${connector.name}: ${connector.title?.trim() || original_name}`);
+			seen.add(
+				m.duplicates_lib_origin_connector({
+					name: connector.name,
+					title: connector.title?.trim() || original_name,
+				}),
+			);
 		else seen.add(original_name);
 	}
 	return [...seen];

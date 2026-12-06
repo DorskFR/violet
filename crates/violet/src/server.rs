@@ -1,8 +1,10 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use tokio::task::JoinHandle;
+
+use violet_core::{Clock, SystemClock};
 
 use crate::app::{Shared, lock_root};
 use crate::auth::{Auth, IMPLICIT_USER, LoginMode, User, Via};
@@ -19,6 +21,7 @@ pub struct Server {
 	_lock: Option<std::fs::File>,
 	tenants: Mutex<HashMap<String, Arc<App>>>,
 	running: Mutex<Option<Running>>,
+	feedback_url: OnceLock<String>,
 }
 
 struct Running {
@@ -32,7 +35,16 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Server {
 	pub fn open(root: impl Into<PathBuf>, models: Models) -> Result<Arc<Self>> {
-		Self::open_migrating(root, models, std::env::var(migrate::MIGRATE_ENV).ok())
+		Self::open_with_clock(root, models, Arc::new(SystemClock))
+	}
+
+	pub fn open_with_clock(
+		root: impl Into<PathBuf>,
+		models: Models,
+		clock: Arc<dyn Clock>,
+	) -> Result<Arc<Self>> {
+		let migrate_to = std::env::var(migrate::MIGRATE_ENV).ok();
+		Self::opening(root.into(), models, migrate_to, clock)
 	}
 
 	pub fn open_migrating(
@@ -40,11 +52,20 @@ impl Server {
 		models: Models,
 		migrate_to: Option<String>,
 	) -> Result<Arc<Self>> {
-		let root = std::path::absolute(root.into())?;
+		Self::opening(root.into(), models, migrate_to, Arc::new(SystemClock))
+	}
+
+	fn opening(
+		root: PathBuf,
+		models: Models,
+		migrate_to: Option<String>,
+		clock: Arc<dyn Clock>,
+	) -> Result<Arc<Self>> {
+		let root = std::path::absolute(root)?;
 		std::fs::create_dir_all(&root)?;
 		let lock = lock_root(&root)?;
 		let migrated = migrate::migrate(&root, migrate_to.as_deref())?;
-		let server = Self::start(root, models, Some(lock))?;
+		let server = Self::start(root, models, Some(lock), clock)?;
 		if let Some(user) = migrated {
 			let reindexed = server.tenant(&user)?.reindex()?;
 			tracing::info!(
@@ -65,11 +86,16 @@ impl Server {
 				root.display()
 			)));
 		}
-		Self::start(root, models, None)
+		Self::start(root, models, None, Arc::new(SystemClock))
 	}
 
-	fn start(root: PathBuf, models: Models, lock: Option<std::fs::File>) -> Result<Arc<Self>> {
-		let shared = Shared::new(&root, models)?;
+	fn start(
+		root: PathBuf,
+		models: Models,
+		lock: Option<std::fs::File>,
+		clock: Arc<dyn Clock>,
+	) -> Result<Arc<Self>> {
+		let shared = Shared::new(&root, models, clock)?;
 		Ok(Arc::new(Self {
 			auth: shared.auth.clone(),
 			scans: shared.scans.clone(),
@@ -79,11 +105,21 @@ impl Server {
 			shared,
 			tenants: Mutex::default(),
 			running: Mutex::default(),
+			feedback_url: OnceLock::new(),
 		}))
 	}
 
 	pub fn root(&self) -> &Path {
 		&self.root
+	}
+
+	/// Where the UI sends feedback; none turns the panel off.
+	pub fn feedback_url(&self) -> Option<&str> {
+		self.feedback_url.get().map(String::as_str)
+	}
+
+	pub fn set_feedback_url(&self, url: String) {
+		let _ = self.feedback_url.set(url);
 	}
 
 	pub fn tenant(&self, name: &str) -> Result<Arc<App>> {

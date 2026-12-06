@@ -16,6 +16,7 @@
 	import { resolve } from '$app/paths';
 	import { ACTION_LABEL, actorLabel, affectedDocuments } from '#lib/activity';
 	import { type Action, type ActivityItem, api, errorMessage } from '#lib/api';
+	import { m } from '#lib/paraglide/messages.js';
 
 	const ICON: Record<Action['kind'], IconName> = {
 		ingest: 'file-text',
@@ -44,7 +45,7 @@
 		try {
 			items = await api.activity(limit);
 		} catch (e) {
-			error = errorMessage(e, 'The activity could not be loaded.');
+			error = errorMessage(e, m.activity_load_failed());
 		}
 	}
 
@@ -62,24 +63,24 @@
 	async function undo() {
 		if (!target) return;
 		await api.undo(target.entry.id);
-		toasts.ok('Undone');
+		toasts.ok(m.activity_undone_toast());
 		await load();
 	}
 </script>
 
 <svelte:head>
-	<title>Activity · violet</title>
+	<title>{m.activity_page_title()}</title>
 </svelte:head>
 
 <div class="page narrow">
-	<Heading level={1} size="lg">Activity</Heading>
+	<Heading level={1} size="lg">{m.activity_heading()}</Heading>
 	{#if error && !items}
 		<EmptyState
 			tone="danger"
 			icon="alert-circle"
-			title="The activity did not load"
-			description="{error} Check that the violet server is up, then try again."
-			actionLabel="Try again"
+			title={m.activity_load_error_title()}
+			description={m.activity_load_error_description({ error })}
+			actionLabel={m.activity_try_again()}
 			onAction={load}
 		/>
 	{:else if !items}
@@ -87,11 +88,11 @@
 	{:else if items.length === 0}
 		<EmptyState
 			icon="clock"
-			title="Nothing has happened yet"
-			description="Every file violet reads and every change you make is listed here, and can be undone from here."
+			title={m.activity_empty_title()}
+			description={m.activity_empty_description()}
 		>
 			{#snippet action()}
-				<Button href={resolve('/status')}>Upload files</Button>
+				<Button href={resolve('/status')}>{m.activity_upload_files()}</Button>
 			{/snippet}
 		</EmptyState>
 	{:else}
@@ -109,7 +110,7 @@
 							</Badge>
 							<Text size="sm" tone="muted">{ACTION_LABEL[entry.action.kind]}</Text>
 							<Timestamp value={entry.at} mode="relative" size="sm" tone="muted" />
-							{#if item.undone}<Badge size="xs" tone="warn" icon="retry">undone</Badge>{/if}
+							{#if item.undone}<Badge size="xs" tone="warn" icon="retry">{m.activity_undone_badge()}</Badge>{/if}
 						</div>
 						{#if docs.length}
 							<ul class="plain-list docs">
@@ -134,9 +135,9 @@
 								target = item;
 								confirming = true;
 							}}
-							aria-label="Undo: {entry.summary}"
+							aria-label={m.activity_undo_label({ summary: entry.summary })}
 						>
-							Undo
+							{m.activity_undo()}
 						</Button>
 					{/if}
 				</li>
@@ -144,7 +145,7 @@
 		</ol>
 		{#if items.length >= limit}
 			<div class="more">
-				<Button onclick={more} loading={loadingMore}>Show older activity</Button>
+				<Button onclick={more} loading={loadingMore}>{m.activity_show_older()}</Button>
 			</div>
 		{/if}
 	{/if}
@@ -152,11 +153,9 @@
 
 <ConfirmModal
 	bind:open={confirming}
-	title="Undo this change?"
-	message={target
-		? `"${target.entry.summary}" is reversed: the library goes back to how it was before it. The undo itself is listed in Activity.`
-		: ''}
-	confirmLabel="Undo"
+	title={m.activity_undo_title()}
+	message={target ? m.activity_undo_message({ summary: target.entry.summary }) : ''}
+	confirmLabel={m.activity_undo()}
 	onconfirm={undo}
 />
 

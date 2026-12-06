@@ -33,6 +33,7 @@
 	import SplitDialog from '#lib/components/SplitDialog.svelte';
 	import { fileName, formatDate } from '#lib/format';
 	import { revision } from '#lib/library';
+	import { m } from '#lib/paraglide/messages.js';
 	import { announce } from '#lib/undo';
 
 	const id = $derived(page.params.id ?? '');
@@ -68,7 +69,7 @@
 			if (target !== id) return;
 			problem = {
 				missing: e instanceof ApiError && e.status === 404,
-				message: errorMessage(e, 'The document could not be loaded.'),
+				message: errorMessage(e, m.document_load_failed()),
 			};
 		}
 	}
@@ -110,7 +111,7 @@
 		const { entry, ...saved } = await api.update(id, patch);
 		doc = saved;
 		loadFacets();
-		announce(undoable, 'Saved', entry, refresh);
+		announce(undoable, m.document_saved(), entry, refresh);
 	}
 
 	async function run(action: () => Promise<Changed<Document>>, done: string) {
@@ -121,7 +122,7 @@
 			textPages = textPages.filter((n) => n <= edited.sidecar.pages.length);
 			announce(undoable, done, entry, refresh);
 		} catch (e) {
-			toasts.error(errorMessage(e, 'The change could not be made.'));
+			toasts.error(errorMessage(e, m.document_change_failed()));
 		} finally {
 			busy = false;
 		}
@@ -130,12 +131,14 @@
 	const rotate = (numbers: number[], degrees: 90 | 270) =>
 		run(
 			() => api.rotate(id, numbers, degrees),
-			numbers.length === 1 ? `Page ${numbers[0]} rotated` : 'All pages rotated',
+			numbers.length === 1
+				? m.document_page_rotated({ page: String(numbers[0]) })
+				: m.document_all_pages_rotated(),
 		);
 
 	async function readAgain() {
-		toasts.show('Reading the document again…', { tone: 'info' });
-		await run(() => api.reanalyze(id), 'Read again');
+		toasts.show(m.document_reading_again(), { tone: 'info' });
+		await run(() => api.reanalyze(id), m.document_read_again_done());
 		loadFacets();
 	}
 
@@ -145,13 +148,18 @@
 		const { entry, ...edited } = await api.deletePages(id, [n]);
 		doc = edited;
 		textPages = [];
-		announce(undoable, `Page ${n} deleted`, entry, refresh);
+		announce(undoable, m.document_page_deleted({ page: n }), entry, refresh);
 	}
 
 	async function split(groups: number[][]) {
 		const target = id;
 		const { entry, documents } = await api.split(target, groups);
-		announce(undoable, `Split into ${documents.length} documents`, entry, reopen(target));
+		announce(
+			undoable,
+			m.document_split_done({ count: documents.length }),
+			entry,
+			reopen(target),
+		);
 		const first = documents[0];
 		await goto(first ? resolve('/documents/[id]', { id: first }) : resolve('/'));
 	}
@@ -159,14 +167,19 @@
 	async function merge(ids: string[]) {
 		const target = id;
 		const merged = await api.merge(ids);
-		announce(undoable, `Merged ${ids.length} documents`, merged.entry, reopen(target));
+		announce(
+			undoable,
+			m.document_merge_done({ count: ids.length }),
+			merged.entry,
+			reopen(target),
+		);
 		await goto(resolve('/documents/[id]', { id: merged.sidecar.id }));
 	}
 
 	async function remove() {
 		const target = id;
 		const { entry } = await api.remove(target);
-		announce(undoable, 'Document deleted', entry, reopen(target));
+		announce(undoable, m.document_deleted(), entry, reopen(target));
 		await goto(resolve('/'));
 	}
 
@@ -183,14 +196,14 @@
 	}
 
 	const menu = $derived<MenuItem[]>([
-		{ label: 'Split into documents…', icon: 'fork', disabled: pages.length < 2, onselect: () => {
+		{ label: m.document_menu_split(), icon: 'fork', disabled: pages.length < 2, onselect: () => {
 				splitting = true;
 			} },
-		{ label: 'Merge with others…', icon: 'git-merge', onselect: () => {
+		{ label: m.document_menu_merge(), icon: 'git-merge', onselect: () => {
 				merging = true;
 			} },
 		{
-			label: 'Rotate all pages right',
+			label: m.document_menu_rotate_all(),
 			icon: 'retry',
 			disabled: busy,
 			onselect: () => {
@@ -200,16 +213,16 @@
 				);
 			},
 		},
-		{ label: 'Read again', icon: 'eye', disabled: busy, onselect: readAgain },
-		{ label: 'Download', icon: 'download', onselect: download },
-		{ label: 'Delete document…', icon: 'trash', danger: true, onselect: () => {
+		{ label: m.document_menu_read_again(), icon: 'eye', disabled: busy, onselect: readAgain },
+		{ label: m.document_menu_download(), icon: 'download', onselect: download },
+		{ label: m.document_menu_delete(), icon: 'trash', danger: true, onselect: () => {
 				deleting = true;
 			} },
 	]);
 </script>
 
 <svelte:head>
-	<title>{sidecar ? `${sidecar.title} · violet` : 'violet'}</title>
+	<title>{sidecar ? m.document_page_title({ title: sidecar.title }) : 'violet'}</title>
 </svelte:head>
 
 <div class="page">
@@ -217,25 +230,25 @@
 		<EmptyState
 			tone="danger"
 			icon="alert-circle"
-			title={problem.missing ? 'This document is not in the library' : 'The document did not load'}
+			title={problem.missing ? m.document_missing_title() : m.document_load_error_title()}
 			description={problem.missing
-				? 'It may have been deleted, split or merged. Activity shows what happened to it.'
-				: `${problem.message} Check that the violet server is up, then try again.`}
+				? m.document_missing_description()
+				: m.document_load_error_description({ error: problem.message })}
 		>
 			{#snippet action()}
 				{#if problem?.missing}
-					<Button variant="primary" href={resolve('/activity')}>Open Activity</Button>
+					<Button variant="primary" href={resolve('/activity')}>{m.document_open_activity()}</Button>
 				{:else}
-					<Button variant="primary" onclick={() => load(id)}>Try again</Button>
+					<Button variant="primary" onclick={() => load(id)}>{m.document_try_again()}</Button>
 				{/if}
-				<Button href={resolve('/')}>Back to search</Button>
+				<Button href={resolve('/')}>{m.document_back_to_search()}</Button>
 			{/snippet}
 		</EmptyState>
 	{:else}
 		<header class="top">
 			<IconButton
 				icon="back"
-				label="Back to search"
+				label={m.document_back_to_search()}
 				variant="ghost"
 				onclick={() => (history.length > 1 ? history.back() : goto(resolve('/')))}
 			/>
@@ -247,13 +260,15 @@
 					</Text>
 					{#if doc && doc.duplicates.length > 0}
 						<div class="duplicates">
-							<Badge size="sm" tone="warn" icon="copy">Possible duplicate</Badge>
+							<Badge size="sm" tone="warn" icon="copy">{m.document_possible_duplicate()}</Badge>
 							{#each doc.duplicates as other, i (other)}
 								<Link href={resolve('/documents/[id]', { id: other })}>
-									{doc.duplicates.length === 1 ? 'Open the other copy' : `Copy ${i + 1}`}
+									{doc.duplicates.length === 1
+										? m.document_open_other_copy()
+										: m.document_copy_number({ number: i + 1 })}
 								</Link>
 							{/each}
-							<Link href={resolve('/duplicates')}>Review</Link>
+							<Link href={resolve('/duplicates')}>{m.document_review_duplicates()}</Link>
 						</div>
 					{/if}
 				{:else}
@@ -268,11 +283,17 @@
 						pressed={allText}
 						onclick={() => (textPages = allText ? [] : pages.map((p) => p.number))}
 					>
-						Text
+						{m.document_text_toggle()}
 					</Button>
-					<Button control href={fileUrl(id)} target="_blank" rel="noopener">Open file</Button>
-					<Menu label="More actions" items={menu} placement="bottom-end" variant="default" control>
-						{#snippet trigger()}More{/snippet}
+					<Button control href={fileUrl(id)} target="_blank" rel="noopener">{m.document_open_file()}</Button>
+					<Menu
+						label={m.document_more_actions()}
+						items={menu}
+						placement="bottom-end"
+						variant="default"
+						control
+					>
+						{#snippet trigger()}{m.document_more()}{/snippet}
 					</Menu>
 				</div>
 			{/if}
@@ -317,18 +338,18 @@
 	<MergeDialog bind:open={merging} {id} title={sidecar.title} onmerge={merge} />
 	<ConfirmModal
 		bind:open={deleting}
-		title="Delete this document?"
-		message={`"${sidecar.title}" leaves the library and the search. The file is kept in the originals folder, and Activity can bring the document back.`}
+		title={m.document_delete_title()}
+		message={m.document_delete_message({ title: sidecar.title })}
 		tone="danger"
-		confirmLabel="Delete document"
+		confirmLabel={m.document_delete_confirm()}
 		onconfirm={remove}
 	/>
 	<ConfirmModal
 		bind:open={confirmPage}
-		title={`Delete page ${deletingPage}?`}
-		message="The page is removed from this document. The file as it is now is kept in the originals folder, and Activity can undo this."
+		title={m.document_delete_page_title({ page: String(deletingPage) })}
+		message={m.document_delete_page_message()}
 		tone="danger"
-		confirmLabel="Delete page"
+		confirmLabel={m.document_delete_page_confirm()}
 		onconfirm={deletePage}
 	/>
 {/if}
@@ -394,8 +415,8 @@
 		}
 		.panel {
 			position: sticky;
-			top: calc(var(--shell-header-h, var(--header-h)) + var(--sp-4));
-			max-block-size: calc(100dvh - var(--shell-header-h, var(--header-h)) - var(--sp-8));
+			top: calc(var(--header-h) + var(--safe-top) + var(--sp-4));
+			max-block-size: calc(100dvh - var(--header-h) - var(--safe-top) - var(--sp-8));
 			overflow-y: auto;
 		}
 	}

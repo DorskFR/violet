@@ -1,56 +1,65 @@
+import { m } from '#lib/paraglide/messages.js';
 import type { Connector, ConnectorAuth, ConnectorKind, ConnectorOption } from './api.ts';
 
-const DAYS: Record<string, string> = {
-	mon: 'Monday',
-	tue: 'Tuesday',
-	wed: 'Wednesday',
-	thu: 'Thursday',
-	fri: 'Friday',
-	sat: 'Saturday',
-	sun: 'Sunday',
+const DAYS: Record<string, () => string> = {
+	mon: m.connectors_day_mon,
+	tue: m.connectors_day_tue,
+	wed: m.connectors_day_wed,
+	thu: m.connectors_day_thu,
+	fri: m.connectors_day_fri,
+	sat: m.connectors_day_sat,
+	sun: m.connectors_day_sun,
 };
-const UNITS: Record<string, string> = { m: 'minute', h: 'hour', d: 'day' };
-
-function ordinal(day: number): string {
-	const tens = day % 100;
-	const suffix = tens >= 11 && tens <= 13 ? 'th' : (['th', 'st', 'nd', 'rd'][day % 10] ?? 'th');
-	return `${day}${suffix}`;
-}
+const EVERY: Record<string, (inputs: { count: number }) => string> = {
+	m: m.connectors_schedule_every_minutes,
+	h: m.connectors_schedule_every_hours,
+	d: m.connectors_schedule_every_days,
+};
 
 /** A schedule of a connector in words; clock times are in `offset` (`+09:00`). */
 export function scheduleText(schedule: string, offset: string | null): string {
 	const [kind, first, second] = schedule.split(' ');
 	const zone = !offset || offset === '+00:00' ? 'UTC' : `UTC${offset}`;
 	const every = /^(\d+)([mhd])$/.exec(first ?? '');
-	if (kind === 'every' && every) {
-		const count = Number(every[1]);
-		const unit = UNITS[every[2] ?? ''] ?? '';
-		return count === 1 ? `Every ${unit}` : `Every ${count} ${unit}s`;
-	}
-	if (kind === 'daily' && first) return `Every day at ${first} ${zone}`;
-	if (kind === 'weekly' && first && second && DAYS[first]) {
-		return `Every ${DAYS[first]} at ${second} ${zone}`;
+	const unit = EVERY[every?.[2] ?? ''];
+	if (kind === 'every' && every && unit) return unit({ count: Number(every[1]) });
+	if (kind === 'daily' && first) return m.connectors_schedule_daily({ at: first, zone });
+	const day = first ? DAYS[first] : undefined;
+	if (kind === 'weekly' && second && day) {
+		return m.connectors_schedule_weekly({ day: day(), at: second, zone });
 	}
 	if (kind === 'monthly' && first && second && Number(first) > 0) {
-		return `On the ${ordinal(Number(first))} of each month at ${second} ${zone}`;
+		return m.connectors_schedule_monthly({ day: Number(first), at: second, zone });
 	}
 	return schedule;
 }
 
 export const AUTH_LABEL: Record<ConnectorAuth, string> = {
-	ready: 'signed in',
-	needs_code: 'waiting for a code',
-	needs_login: 'sign-in needed',
+	get ready() {
+		return m.connectors_auth_ready();
+	},
+	get needs_code() {
+		return m.connectors_auth_needs_code();
+	},
+	get needs_login() {
+		return m.connectors_auth_needs_login();
+	},
 };
 
 /** What the last run did, in a few words. */
 export function runSummary(connector: Pick<Connector, 'last_report' | 'counts'>): string {
 	const { ingested, skipped, failed } = connector.counts;
-	const parts = [`${ingested} fetched`];
-	if (skipped) parts.push(`${skipped} skipped`);
-	if (failed) parts.push(`${failed} failed`);
+	const parts = [m.connectors_run_fetched({ count: ingested })];
+	if (skipped) parts.push(m.connectors_run_skipped({ count: skipped }));
+	if (failed) parts.push(m.connectors_run_failed({ count: failed }));
 	const last = connector.last_report;
-	if (last) parts.push(last.ingested ? `${last.ingested} new last run` : 'nothing new last run');
+	if (last) {
+		parts.push(
+			last.ingested
+				? m.connectors_run_new_last_run({ count: last.ingested })
+				: m.connectors_run_nothing_new_last_run(),
+		);
+	}
 	return parts.join(', ');
 }
 
@@ -64,18 +73,25 @@ export type ScheduleParts = {
 	at: string;
 };
 
+const choice = (value: string, label: () => string) => ({
+	value,
+	get label() {
+		return label();
+	},
+});
+
 export const FREQUENCIES = [
-	{ value: 'interval', label: 'Every few minutes, hours or days' },
-	{ value: 'daily', label: 'Every day' },
-	{ value: 'weekly', label: 'Every week' },
-	{ value: 'monthly', label: 'Every month' },
+	choice('interval', m.connectors_frequency_interval),
+	choice('daily', m.connectors_frequency_daily),
+	choice('weekly', m.connectors_frequency_weekly),
+	choice('monthly', m.connectors_frequency_monthly),
 ];
 export const INTERVAL_UNITS = [
-	{ value: 'm', label: 'minutes' },
-	{ value: 'h', label: 'hours' },
-	{ value: 'd', label: 'days' },
+	choice('m', m.connectors_unit_minutes),
+	choice('h', m.connectors_unit_hours),
+	choice('d', m.connectors_unit_days),
 ];
-export const WEEKDAYS = Object.entries(DAYS).map(([value, label]) => ({ value, label }));
+export const WEEKDAYS = Object.entries(DAYS).map(([value, label]) => choice(value, label));
 
 const CLOCK = /^\d{2}:\d{2}$/;
 

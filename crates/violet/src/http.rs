@@ -149,10 +149,20 @@ pub fn router(server: Arc<Server>) -> Router {
 	Router::new()
 		.nest("/api", api)
 		.route("/healthz", get(|| async { "ok" }))
+		.route("/version", get(version))
+		.route("/ui-config", get(ui_config))
 		.route("/readyz", get(ready))
 		.fallback(ui)
 		.layer(tower_http::trace::TraceLayer::new_for_http())
 		.with_state(server)
+}
+
+async fn version() -> Json<serde_json::Value> {
+	Json(json!({ "version": env!("CARGO_PKG_VERSION") }))
+}
+
+async fn ui_config(State(server): ServerState) -> Json<serde_json::Value> {
+	Json(json!({ "feedback_url": server.feedback_url() }))
 }
 
 fn id(raw: &str) -> Result<Uuid> {
