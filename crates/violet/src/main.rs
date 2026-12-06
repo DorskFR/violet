@@ -150,6 +150,9 @@ enum Command {
 	Serve {
 		#[arg(long, env = "VIOLET_LISTEN", default_value = "0.0.0.0:8080")]
 		listen: SocketAddr,
+		/// Where the UI's feedback panel sends reports; unset turns the panel off.
+		#[arg(long, env = "VIOLET_FEEDBACK_URL")]
+		feedback_url: Option<String>,
 	},
 	/// Copy files into the inbox and process them now.
 	Ingest {
@@ -400,14 +403,11 @@ fn models(args: &ModelArgs) -> anyhow::Result<Models> {
 fn logging() {
 	let filter = tracing_subscriber::EnvFilter::try_from_default_env()
 		.unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
-	let builder = tracing_subscriber::fmt()
+	tracing_subscriber::fmt()
 		.with_env_filter(filter)
-		.with_writer(std::io::stderr);
-	if std::env::var("VIOLET_LOG_FORMAT").is_ok_and(|format| format == "json") {
-		builder.json().init();
-	} else {
-		builder.init();
-	}
+		.with_writer(std::io::stderr)
+		.with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
+		.init();
 }
 
 /// `1-2` or `3` to the pages it lists.
@@ -651,7 +651,15 @@ async fn main() -> anyhow::Result<()> {
 	};
 	let app = || app.clone().context("no library for this command");
 	match cli.command {
-		Command::Serve { listen } => serve(server, listen).await?,
+		Command::Serve {
+			listen,
+			feedback_url,
+		} => {
+			if let Some(url) = feedback_url.filter(|url| !url.trim().is_empty()) {
+				server.set_feedback_url(url.trim().to_string());
+			}
+			serve(server, listen).await?;
+		}
 		Command::Ingest { files } => ingest(&app()?, &files).await?,
 		Command::Reindex => reindex(app()?.as_ref())?,
 		Command::Search { query, json } => {

@@ -19,7 +19,7 @@ fn legacy(harness: &Harness, path: &str, bytes: &[u8]) -> Uuid {
 	let app = harness.app.clone();
 	let sha = hash::sha256(bytes);
 	let name = Path::new(path).file_name().unwrap().to_string_lossy();
-	let at = ops::now();
+	let at = harness.app.now();
 	let sidecar = Sidecar {
 		version: sidecar::SIDECAR_VERSION,
 		id: Uuid::new_v4(),

@@ -29,6 +29,7 @@
 		scanPageUrl,
 	} from '#lib/api';
 	import { fileName, formatBytes, pageCount } from '#lib/format';
+	import { m } from '#lib/paraglide/messages.js';
 	import {
 		chooseSettings,
 		hostLabel,
@@ -67,10 +68,10 @@
 		(discovery?.scanners ?? []).map((s) => ({ value: scannerKey(s), label: scannerLabel(s) })),
 	);
 	const resolutionChoices = $derived(
-		(caps?.resolutions ?? []).map((dpi) => ({ value: String(dpi), label: `${dpi} dpi` })),
+		(caps?.resolutions ?? []).map((dpi) => ({ value: String(dpi), label: m.scan_resolution_dpi({ dpi }) })),
 	);
 	const modeChoices = $derived(
-		(caps?.modes ?? []).map((m) => ({ value: m, label: MODE_LABEL[m] })),
+		(caps?.modes ?? []).map((choice) => ({ value: choice, label: MODE_LABEL[choice] })),
 	);
 	const sourceChoices = $derived((caps?.sources ?? []).map((s) => ({ value: s, label: s })));
 	const pages = $derived(current?.pages ?? []);
@@ -112,7 +113,7 @@
 				await loadOptions();
 			}
 		} catch (e) {
-			loadError = errorMessage(e, 'The scanners could not be listed.');
+			loadError = errorMessage(e, m.scan_list_failed());
 		} finally {
 			refreshing = false;
 		}
@@ -136,7 +137,7 @@
 			mode = pick.mode ?? '';
 			source = pick.source ?? '';
 		} catch (e) {
-			if (optionsFor === key) capsError = errorMessage(e, 'The scanner did not say what it offers.');
+			if (optionsFor === key) capsError = errorMessage(e, m.scan_options_failed());
 		} finally {
 			if (optionsFor === key) capsLoading = false;
 		}
@@ -182,9 +183,9 @@
 		} catch (e) {
 			if (e instanceof ApiError && e.status === 404 && current && (await ended(current.id))) {
 				current = null;
-				toasts.error('The scan session had ended. Its pages are gone; scan them again.');
+				toasts.error(m.scan_session_ended());
 			} else {
-				toasts.error(errorMessage(e, 'The page could not be scanned.'));
+				toasts.error(errorMessage(e, m.scan_page_failed()));
 			}
 		} finally {
 			scanning = false;
@@ -197,9 +198,9 @@
 		try {
 			const done = await api.finishScan(current.id);
 			current = null;
-			toasts.ok(`${pageCount(done.pages)} put in the inbox as ${fileName(done.file)}`);
+			toasts.ok(m.scan_finished({ pages: pageCount(done.pages), file: fileName(done.file) }));
 		} catch (e) {
-			toasts.error(errorMessage(e, 'The scan could not be saved.'));
+			toasts.error(errorMessage(e, m.scan_finish_failed()));
 		} finally {
 			finishing = false;
 		}
@@ -211,36 +212,36 @@
 		try {
 			await api.discardScan(id);
 			current = null;
-			toasts.ok('The scanned pages were discarded');
+			toasts.ok(m.scan_discarded());
 		} catch (e) {
 			if (e instanceof ApiError && e.status === 404) current = null;
-			else toasts.error(errorMessage(e, 'The scan could not be discarded.'));
+			else toasts.error(errorMessage(e, m.scan_discard_failed()));
 		}
 	}
 </script>
 
 <svelte:head>
-	<title>Scan · violet</title>
+	<title>{m.scan_page_title()}</title>
 </svelte:head>
 
 <div class="page narrow">
-	<Heading level={1} size="lg">Scan</Heading>
+	<Heading level={1} size="lg">{m.scan_heading()}</Heading>
 
 	{#if !login.me}
 		<Skeleton lines={6} />
 	{:else if !writer}
 		<EmptyState
 			icon="lock"
-			title="Scanning needs write access"
-			description="Your account can search and download, not add documents."
+			title={m.scan_read_only_title()}
+			description={m.scan_read_only_description()}
 		/>
 	{:else if loadError && !discovery}
 		<EmptyState
 			tone="danger"
 			icon="alert-circle"
-			title="The scanners did not load"
+			title={m.scan_load_error_title()}
 			description={loadError}
-			actionLabel="Try again"
+			actionLabel={m.scan_try_again()}
 			onAction={load}
 		/>
 	{:else if !discovery}
@@ -248,7 +249,7 @@
 	{:else}
 		<Stack gap="var(--sp-2)">
 			<SectionHeader
-				title="Scanners"
+				title={m.scan_scanners_title()}
 				level={2}
 				size="sm"
 				count={discovery.scanners.length || undefined}
@@ -256,7 +257,7 @@
 				{#snippet actions()}
 					<IconButton
 						icon="retry"
-						label="Look for scanners again"
+						label={m.scan_look_again()}
 						variant="ghost"
 						box="sm"
 						disabled={refreshing || busy}
@@ -269,19 +270,19 @@
 				<EmptyState
 					size="compact"
 					icon="image"
-					title="No scanner found"
+					title={m.scan_none_title()}
 					description={discovery.failed.length > 0
-						? 'No scanner host answered with a scanner. Check that they are on, then look again.'
-						: 'violet only talks to the scanner hosts an admin adds in Settings.'}
+						? m.scan_none_hosts_failed()
+						: m.scan_none_no_hosts()}
 				>
 					{#snippet action()}
 						{#if admin}
-							<Button size="sm" href={resolve('/settings')}>Add scanner hosts</Button>
+							<Button size="sm" href={resolve('/settings')}>{m.scan_add_hosts()}</Button>
 						{/if}
 					{/snippet}
 				</EmptyState>
 			{:else}
-				<Field label="Scanner" for="{uid}-scanner">
+				<Field label={m.scan_scanner_label()} for="{uid}-scanner">
 					<Select
 						id="{uid}-scanner"
 						bind:value={() => selected, choose}
@@ -292,7 +293,7 @@
 			{/if}
 
 			{#if discovery.failed.length > 0}
-				<ul class="plain-list failed" aria-label="Hosts that did not answer">
+				<ul class="plain-list failed" aria-label={m.scan_failed_hosts_label()}>
 					{#each discovery.failed as failure (failure.host)}
 						<li>
 							<Badge size="xs" tone="warn">{hostLabel(failure.host)}</Badge>
@@ -310,16 +311,16 @@
 						size="compact"
 						tone="danger"
 						icon="alert-circle"
-						title="The scanner did not answer"
+						title={m.scan_options_error_title()}
 						description={capsError}
-						actionLabel="Try again"
+						actionLabel={m.scan_try_again()}
 						onAction={loadOptions}
 					/>
 				{:else if capsLoading || !caps}
 					<Skeleton lines={2} />
 				{:else}
 					<div class="settings">
-						<Field label="Resolution" for="{uid}-resolution">
+						<Field label={m.scan_resolution_label()} for="{uid}-resolution">
 							<Select
 								id="{uid}-resolution"
 								bind:value={resolution}
@@ -328,12 +329,12 @@
 							/>
 						</Field>
 						{#if modeChoices.length > 0}
-							<Field label="Mode" for="{uid}-mode">
+							<Field label={m.scan_mode_label()} for="{uid}-mode">
 								<Select id="{uid}-mode" bind:value={mode} options={modeChoices} disabled={busy} />
 							</Field>
 						{/if}
 						{#if sourceChoices.length > 0}
-							<Field label="Source" for="{uid}-source">
+							<Field label={m.scan_source_label()} for="{uid}-source">
 								<Select
 									id="{uid}-source"
 									bind:value={source}
@@ -345,14 +346,20 @@
 					</div>
 					<div class="actions">
 						<Button variant="primary" loading={scanning} disabled={busy || full} onclick={scanOne}>
-							{scanning ? 'Scanning…' : pages.length > 0 ? 'Scan another page' : 'Scan page'}
+							{scanning
+								? m.scan_scanning()
+								: pages.length > 0
+									? m.scan_another_page()
+									: m.scan_page_button()}
 						</Button>
 						{#if scanning}
 							<Text size="sm" tone="muted" role="status">
-								A page can take a minute or more to come out of the scanner.
+								{m.scan_slow_hint()}
 							</Text>
 						{:else if full}
-							<Text size="sm" tone="warn">A scan holds at most {current?.max_pages} pages.</Text>
+							<Text size="sm" tone="warn">
+							{m.scan_full({ max: current?.max_pages ?? '' })}
+						</Text>
 						{/if}
 					</div>
 				{/if}
@@ -361,31 +368,35 @@
 
 		{#if current && pages.length > 0}
 			<Stack gap="var(--sp-2)">
-				<SectionHeader title="Pages" level={2} size="sm" count={pages.length}>
+				<SectionHeader title={m.scan_pages_title()} level={2} size="sm" count={pages.length}>
 					{#snippet actions()}
 						<Button size="sm" variant="danger" disabled={busy} onclick={() => (discardOpen = true)}>
-							Discard
+							{m.scan_discard()}
 						</Button>
 						<Button size="sm" variant="primary" loading={finishing} disabled={busy} onclick={finish}>
-							Finish
+							{m.scan_finish()}
 						</Button>
 					{/snippet}
 				</SectionHeader>
 				<Text as="p" tone="muted" size="sm">
-					{pageCount(pages.length)} of {current.max_pages}, {formatBytes(current.bytes)} of
-					{formatBytes(current.max_bytes)}. Finish puts them in the inbox as one PDF.
+					{m.scan_progress({
+						pages: pageCount(pages.length),
+						max: current.max_pages,
+						bytes: formatBytes(current.bytes),
+						maxBytes: formatBytes(current.max_bytes),
+					})}
 				</Text>
 				<ol class="plain-list thumbs">
 					{#each pages as p (p.number)}
 						<li>
 							<img
 								src={scanPageUrl(current.id, p.number)}
-								alt="Scanned page {p.number}"
+								alt={m.scan_page_alt({ number: p.number })}
 								width={p.width}
 								height={p.height}
 								loading="lazy"
 							/>
-							<Text size="xs" tone="muted">Page {p.number} · {p.dpi} dpi</Text>
+							<Text size="xs" tone="muted">{m.scan_page_caption({ number: p.number, dpi: p.dpi })}</Text>
 						</li>
 					{/each}
 				</ol>
@@ -396,9 +407,9 @@
 
 <ConfirmModal
 	bind:open={discardOpen}
-	title="Discard the scanned pages?"
-	message={current ? `The ${pageCount(current.pages.length)} scanned so far are dropped and not put in the inbox.` : ''}
-	confirmLabel="Discard"
+	title={m.scan_discard_title()}
+	message={current ? m.scan_discard_message({ pages: pageCount(current.pages.length) }) : ''}
+	confirmLabel={m.scan_discard()}
 	tone="danger"
 	onconfirm={discard}
 />

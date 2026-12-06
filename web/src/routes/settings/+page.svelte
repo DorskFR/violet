@@ -32,6 +32,7 @@
 	import { passwordProblem } from '#lib/auth';
 	import Connectors from '#lib/components/Connectors.svelte';
 	import ScannerHosts from '#lib/components/ScannerHosts.svelte';
+	import { m } from '#lib/paraglide/messages.js';
 	import { session } from '#lib/session.svelte.ts';
 	import { announce } from '#lib/undo';
 	import { expiryFromDate, isAdmin, isExpired } from '#lib/users';
@@ -39,13 +40,13 @@
 	const uid = $props.id();
 
 	const ROLES = [
-		{ value: 'member', label: 'Member' },
-		{ value: 'admin', label: 'Admin' },
+		{ value: 'member', label: m.settings_role_member() },
+		{ value: 'admin', label: m.settings_role_admin() },
 	];
 	const SCOPES = [
-		{ value: 'read', label: 'Read: search and download' },
-		{ value: 'write', label: 'Write: also upload and edit' },
-		{ value: 'admin', label: 'Admin: also users and settings' },
+		{ value: 'read', label: m.settings_scope_read() },
+		{ value: 'write', label: m.settings_scope_write() },
+		{ value: 'admin', label: m.settings_scope_admin() },
 	];
 
 	let users = $state<Users | null>(null);
@@ -94,7 +95,7 @@
 		try {
 			users = await api.users();
 		} catch (e) {
-			error = errorMessage(e, 'The settings could not be loaded.');
+			error = errorMessage(e, m.settings_load_failed());
 		}
 	}
 
@@ -105,7 +106,7 @@
 	});
 
 	function done(message: string, entry: string) {
-		announce(undoable, `${message}. Activity can undo it.`, entry, load);
+		announce(undoable, message, entry, load);
 	}
 
 	function openUser(user: User | null) {
@@ -121,7 +122,7 @@
 	async function saveUser() {
 		const name = userName.trim();
 		if (!editing && !name) {
-			userFailure = 'A user needs a name.';
+			userFailure = m.settings_user_name_missing();
 			return;
 		}
 		if (!editing) {
@@ -142,10 +143,15 @@
 						password: userPassword,
 					});
 			userOpen = false;
-			done(editing ? `${editing.name} updated` : `${name} added`, entry);
+			done(
+				editing
+					? m.settings_user_updated({ name: editing.name })
+					: m.settings_user_added({ name }),
+				entry,
+			);
 			await load();
 		} catch (e) {
-			userFailure = errorMessage(e, 'The user could not be saved.');
+			userFailure = errorMessage(e, m.settings_user_save_failed());
 		} finally {
 			userBusy = false;
 		}
@@ -171,10 +177,10 @@
 		try {
 			const { entry } = await api.resetPassword(resetting.name, resetPassword);
 			resetOpen = false;
-			done(`Password of ${resetting.name} set`, entry);
+			done(m.settings_password_set({ name: resetting.name }), entry);
 			await load();
 		} catch (e) {
-			resetFailure = errorMessage(e, 'The password could not be set.');
+			resetFailure = errorMessage(e, m.settings_password_set_failed());
 		} finally {
 			resetBusy = false;
 		}
@@ -185,10 +191,10 @@
 		const name = removing.name;
 		try {
 			const { entry } = await api.removeUser(name);
-			done(`${name} removed`, entry);
+			done(m.settings_user_removed({ name }), entry);
 			await load();
 		} catch (e) {
-			toasts.error(errorMessage(e, 'The user could not be removed.'));
+			toasts.error(errorMessage(e, m.settings_user_remove_failed()));
 		}
 	}
 
@@ -211,12 +217,12 @@
 		if (!tokenUser) return;
 		const name = tokenName.trim();
 		if (!name) {
-			tokenFailure = 'A token needs a name, such as the device or script that uses it.';
+			tokenFailure = m.settings_token_name_missing();
 			return;
 		}
 		const expires = expiryFromDate(tokenExpiry);
 		if (tokenExpiry && !expires) {
-			tokenFailure = 'The expiry date is not a valid date.';
+			tokenFailure = m.settings_token_expiry_invalid();
 			return;
 		}
 		tokenBusy = true;
@@ -224,10 +230,10 @@
 		try {
 			const created = await api.addToken(tokenUser.name, { name, scope: tokenScope, expires });
 			secret = created.token;
-			done(`Token ${name} added for ${tokenUser.name}`, created.entry);
+			done(m.settings_token_added({ name, user: tokenUser.name }), created.entry);
 			await load();
 		} catch (e) {
-			tokenFailure = errorMessage(e, 'The token could not be created.');
+			tokenFailure = errorMessage(e, m.settings_token_create_failed());
 		} finally {
 			tokenBusy = false;
 		}
@@ -238,24 +244,26 @@
 		const { user, token } = revoking;
 		try {
 			const { entry } = await api.revokeToken(user, token);
-			done(`Token ${token} revoked`, entry);
+			done(m.settings_token_revoked({ name: token }), entry);
 			await load();
 		} catch (e) {
-			toasts.error(errorMessage(e, 'The token could not be revoked.'));
+			toasts.error(errorMessage(e, m.settings_token_revoke_failed()));
 		}
 	}
 
 	function passkeyCount(n: number): string {
-		return n === 0 ? 'no passkey' : n === 1 ? '1 passkey' : `${n} passkeys`;
+		return n === 0 ? m.settings_no_passkey() : m.settings_passkey_count({ count: n });
 	}
+
+	const journalNote = m.settings_journal_note({ activity: '\u0000' }).split('\u0000');
 </script>
 
 <svelte:head>
-	<title>Settings · violet</title>
+	<title>{m.settings_page_title()}</title>
 </svelte:head>
 
 <div class="page narrow">
-	<Heading level={1} size="lg">Settings</Heading>
+	<Heading level={1} size="lg">{m.settings_heading()}</Heading>
 
 	{#if !session.me}
 		<Skeleton lines={8} />
@@ -265,25 +273,25 @@
 		<EmptyState
 			tone="danger"
 			icon="alert-circle"
-			title="The settings did not load"
+			title={m.settings_load_error_title()}
 			description={error}
-			actionLabel="Try again"
+			actionLabel={m.settings_try_again()}
 			onAction={load}
 		/>
 	{:else if !users}
 		<Skeleton lines={8} />
 	{:else}
 		<Stack gap="var(--sp-2)">
-			<SectionHeader title="Users" level={2} size="sm" count={users.users.length || undefined}>
+			<SectionHeader title={m.settings_users_title()} level={2} size="sm" count={users.users.length || undefined}>
 				{#snippet actions()}
-					<Button size="sm" onclick={() => openUser(null)}>Add user</Button>
+					<Button size="sm" onclick={() => openUser(null)}>{m.settings_add_user()}</Button>
 				{/snippet}
 			</SectionHeader>
 			<Text as="p" tone="muted" size="sm">
-				Everyone adds their own passkeys from their account page, on the device that keeps them.
+				{m.settings_users_passkeys_note()}
 			</Text>
 			{#if users.users.length === 0}
-				<Text as="p" tone="muted" size="sm">No user is defined.</Text>
+				<Text as="p" tone="muted" size="sm">{m.settings_no_users()}</Text>
 			{:else}
 				<ul class="plain-list rows">
 					{#each users.users as user (user.name)}
@@ -296,19 +304,19 @@
 									</div>
 									<div class="line">
 										{#if user.password}
-											<Badge size="xs" tone="muted" icon="lock">password</Badge>
+											<Badge size="xs" tone="muted" icon="lock">{m.settings_badge_password()}</Badge>
 										{:else if user.passkeys.length === 0}
-											<Badge size="xs" tone="warn">cannot sign in</Badge>
+											<Badge size="xs" tone="warn">{m.settings_badge_cannot_sign_in()}</Badge>
 										{/if}
 										<Text size="sm" tone="muted">{passkeyCount(user.passkeys.length)}</Text>
 									</div>
 								</div>
-								<Button size="sm" onclick={() => openUser(user)}>Edit</Button>
+								<Button size="sm" onclick={() => openUser(user)}>{m.settings_edit()}</Button>
 								{#if user.name === session.me?.name}
-									<Button size="sm" href={resolve('/account')}>Your passkeys</Button>
+									<Button size="sm" href={resolve('/account')}>{m.settings_your_passkeys()}</Button>
 								{:else}
 									<Button size="sm" onclick={() => openReset(user)}>
-										{user.password ? 'Reset password' : 'Set password'}
+										{user.password ? m.settings_reset_password() : m.settings_set_password()}
 									</Button>
 								{/if}
 								<Button
@@ -319,12 +327,12 @@
 										removeOpen = true;
 									}}
 								>
-									Remove
+									{m.settings_remove()}
 								</Button>
 							</div>
 							<div class="tokens">
 								{#if user.tokens.length === 0}
-									<Text size="sm" tone="faint">No token.</Text>
+									<Text size="sm" tone="faint">{m.settings_no_token()}</Text>
 								{:else}
 									<ul class="plain-list">
 										{#each user.tokens as token (token.name)}
@@ -332,17 +340,17 @@
 												<Text size="sm" wrap="anywhere">{token.name}</Text>
 												<Badge size="xs" tone="muted">{token.scope}</Badge>
 												{#if token.expires === null}
-													<Text size="sm" tone="muted">never expires</Text>
+													<Text size="sm" tone="muted">{m.settings_token_never_expires()}</Text>
 												{:else if isExpired(token)}
-													<Badge size="xs" tone="warn">expired</Badge>
+													<Badge size="xs" tone="warn">{m.settings_token_expired()}</Badge>
 												{:else}
 													<Text size="sm" tone="muted">
-														expires <Timestamp value={token.expires} mode="relative" size="sm" tone="muted" />
+														{m.settings_token_expires_at()} <Timestamp value={token.expires} mode="relative" size="sm" tone="muted" />
 													</Text>
 												{/if}
 												<IconButton
 													icon="trash"
-													label="Revoke token {token.name} of {user.name}"
+													label={m.settings_revoke_token_label({ name: token.name, user: user.name })}
 													variant="ghost"
 													box="sm"
 													hoverDanger
@@ -357,7 +365,7 @@
 								{/if}
 								<div>
 									<Button size="sm" variant="ghost" onclick={() => openToken(user)}>
-										Add token
+										{m.settings_add_token()}
 									</Button>
 								</div>
 							</div>
@@ -372,27 +380,32 @@
 		<Connectors />
 
 		<Text as="p" tone="faint" size="xs">
-			Changes here, except connectors and scanner hosts, are journaled and can be undone from <Link href={resolve('/activity')}>Activity</Link>.
+			{journalNote[0]}<Link href={resolve('/activity')}>{m.settings_journal_activity_link()}</Link
+			>{journalNote[1]}
 		</Text>
 	{/if}
 </div>
 
-<Modal bind:open={userOpen} title={editing ? `Edit ${editing.name}` : 'Add user'} busy={userBusy}>
+<Modal
+	bind:open={userOpen}
+	title={editing ? m.settings_edit_user_title({ name: editing.name }) : m.settings_add_user()}
+	busy={userBusy}
+>
 	{#snippet body()}
 		<Stack gap="var(--sp-3)">
 			{#if !editing}
-				<Field label="Name" for="{uid}-name">
+				<Field label={m.settings_name()} for="{uid}-name">
 					<Input id="{uid}-name" bind:value={userName} autocomplete="off" />
 				</Field>
 			{/if}
-			<Field label="Role" for="{uid}-role" hint="Admins manage users, tokens and the scanner hosts. Everyone has a library of their own.">
+			<Field label={m.settings_role()} for="{uid}-role" hint={m.settings_role_hint()}>
 				<Select id="{uid}-role" bind:value={userRole} options={ROLES} />
 			</Field>
 			{#if !editing}
 				<Field
-					label="First password"
+					label={m.settings_first_password()}
 					for="{uid}-password"
-					hint="At least 12 characters. They sign in with it once, then add a passkey."
+					hint={m.settings_first_password_hint()}
 				>
 					<Input
 						id="{uid}-password"
@@ -401,7 +414,7 @@
 						autocomplete="new-password"
 					/>
 				</Field>
-				<Field label="Password again" for="{uid}-password-again">
+				<Field label={m.settings_password_again()} for="{uid}-password-again">
 					<Input
 						id="{uid}-password-again"
 						type="password"
@@ -416,9 +429,9 @@
 		</Stack>
 	{/snippet}
 	{#snippet footer()}
-		<Button onclick={() => (userOpen = false)} disabled={userBusy}>Cancel</Button>
+		<Button onclick={() => (userOpen = false)} disabled={userBusy}>{m.settings_cancel()}</Button>
 		<Button variant="primary" loading={userBusy} onclick={saveUser}>
-			{editing ? 'Save' : 'Add user'}
+			{editing ? m.settings_save() : m.settings_add_user()}
 		</Button>
 	{/snippet}
 </Modal>
@@ -426,30 +439,30 @@
 <Modal
 	bind:open={tokenOpen}
 	onclose={closeToken}
-	title={tokenUser ? `New token for ${tokenUser.name}` : 'New token'}
+	title={tokenUser ? m.settings_new_token_for({ name: tokenUser.name }) : m.settings_new_token()}
 	busy={tokenBusy}
 >
 	{#snippet body()}
 		{#if secret}
 			<Stack gap="var(--sp-3)">
-				<Callout tone="warn" title="Copy the token now">
-					You will not see it again. violet only keeps a hash of it.
+				<Callout tone="warn" title={m.settings_copy_token_title()}>
+					{m.settings_copy_token_body()}
 				</Callout>
 				<div class="secret">
 					<Text mono wrap="anywhere" grow>{secret}</Text>
-					<CopyButton text={secret} label="Copy token" />
+					<CopyButton text={secret} label={m.settings_copy_token()} />
 				</div>
-				<Text as="p" tone="muted" size="sm">Send it as the header Authorization: Bearer followed by the token.</Text>
+				<Text as="p" tone="muted" size="sm">{m.settings_token_usage()}</Text>
 			</Stack>
 		{:else}
 			<Stack gap="var(--sp-3)">
-				<Field label="Name" for="{uid}-token" hint="The device or script that uses it.">
-					<Input id="{uid}-token" bind:value={tokenName} placeholder="scanner" autocomplete="off" />
+				<Field label={m.settings_name()} for="{uid}-token" hint={m.settings_token_name_hint()}>
+					<Input id="{uid}-token" bind:value={tokenName} placeholder={m.settings_token_name_placeholder()} autocomplete="off" />
 				</Field>
-				<Field label="Scope" for="{uid}-scope">
+				<Field label={m.settings_scope()} for="{uid}-scope">
 					<Select id="{uid}-scope" bind:value={tokenScope} options={SCOPES} />
 				</Field>
-				<Field label="Expires" for="{uid}-expires" hint="At the end of that day. Empty: never.">
+				<Field label={m.settings_expires()} for="{uid}-expires" hint={m.settings_expires_hint()}>
 					<Input id="{uid}-expires" type="date" bind:value={tokenExpiry} />
 				</Field>
 				{#if tokenFailure}
@@ -460,28 +473,28 @@
 	{/snippet}
 	{#snippet footer()}
 		{#if secret}
-			<Button variant="primary" onclick={closeToken}>Done</Button>
+			<Button variant="primary" onclick={closeToken}>{m.settings_done()}</Button>
 		{:else}
-			<Button onclick={closeToken} disabled={tokenBusy}>Cancel</Button>
-			<Button variant="primary" loading={tokenBusy} onclick={addToken}>Create token</Button>
+			<Button onclick={closeToken} disabled={tokenBusy}>{m.settings_cancel()}</Button>
+			<Button variant="primary" loading={tokenBusy} onclick={addToken}>{m.settings_create_token()}</Button>
 		{/if}
 	{/snippet}
 </Modal>
 
 <Modal
 	bind:open={resetOpen}
-	title={resetting ? `Password of ${resetting.name}` : 'Password'}
+	title={resetting ? m.settings_password_of({ name: resetting.name }) : m.settings_password()}
 	busy={resetBusy}
 >
 	{#snippet body()}
 		<Stack gap="var(--sp-3)">
 			<Text as="p" tone="muted" size="sm">
-				Their sessions opened with the old password end. Tell them the new one in person.
+				{m.settings_reset_note()}
 			</Text>
-			<Field label="New password" for="{uid}-reset" hint="At least 12 characters.">
+			<Field label={m.settings_new_password()} for="{uid}-reset" hint={m.settings_new_password_hint()}>
 				<Input id="{uid}-reset" type="password" bind:value={resetPassword} autocomplete="new-password" />
 			</Field>
-			<Field label="New password again" for="{uid}-reset-again">
+			<Field label={m.settings_new_password_again()} for="{uid}-reset-again">
 				<Input
 					id="{uid}-reset-again"
 					type="password"
@@ -495,29 +508,27 @@
 		</Stack>
 	{/snippet}
 	{#snippet footer()}
-		<Button onclick={() => (resetOpen = false)} disabled={resetBusy}>Cancel</Button>
-		<Button variant="primary" loading={resetBusy} onclick={saveReset}>Set password</Button>
+		<Button onclick={() => (resetOpen = false)} disabled={resetBusy}>{m.settings_cancel()}</Button>
+		<Button variant="primary" loading={resetBusy} onclick={saveReset}>{m.settings_set_password()}</Button>
 	{/snippet}
 </Modal>
 
 <ConfirmModal
 	bind:open={removeOpen}
-	title="Remove this user?"
-	message={removing
-		? `${removing.name} can no longer sign in: their password, passkeys and tokens stop working. Activity can undo this.`
-		: ''}
-	confirmLabel="Remove"
+	title={m.settings_remove_user_title()}
+	message={removing ? m.settings_remove_user_message({ name: removing.name }) : ''}
+	confirmLabel={m.settings_remove()}
 	tone="danger"
 	onconfirm={removeUser}
 />
 
 <ConfirmModal
 	bind:open={revokeOpen}
-	title="Revoke this token?"
+	title={m.settings_revoke_token_title()}
 	message={revoking
-		? `Anything using the token ${revoking.token} of ${revoking.user} stops working. Activity can undo this.`
+		? m.settings_revoke_token_message({ name: revoking.token, user: revoking.user })
 		: ''}
-	confirmLabel="Revoke"
+	confirmLabel={m.settings_revoke()}
 	tone="danger"
 	onconfirm={revokeToken}
 />

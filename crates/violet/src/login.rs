@@ -7,7 +7,6 @@ use std::time::{Duration, Instant};
 
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
 use axum::http::{HeaderMap, HeaderValue};
-use time::OffsetDateTime;
 use tokio::sync::Semaphore;
 use uuid::Uuid;
 use violet_core::{Session, Sessions, hash};
@@ -110,13 +109,13 @@ pub fn session_alive(session: &Session, now: i64) -> bool {
 /// replaces, `signed_in` the time of its last sign-in; a new session is a sign-in now.
 pub fn open_session(
 	sessions: &Sessions,
+	now: i64,
 	user: &str,
 	credential: String,
 	label: String,
 	csrf: Option<String>,
 	signed_in: Option<i64>,
 ) -> Result<(String, Session)> {
-	let now = OffsetDateTime::now_utc().unix_timestamp();
 	sessions.prune(now, now - IDLE)?;
 	let token = random_hex();
 	let session = Session {

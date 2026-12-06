@@ -1,3 +1,4 @@
+import { m } from '#lib/paraglide/messages.js';
 import type { SearchParams, Understood, UnderstoodTerm } from './api';
 import { formatAmount, isIsoDate, parseAmount } from './format';
 
@@ -123,10 +124,18 @@ export function activeFilters(filters: Filters): ActiveFilter[] {
 		out.push({ key: 'year', label: year, cleared: withYear(filters, '') });
 	} else {
 		if (filters.from) {
-			out.push({ key: 'from', label: `from ${filters.from}`, cleared: { ...filters, from: '' } });
+			out.push({
+				key: 'from',
+				label: m.query_chip_from({ date: filters.from }),
+				cleared: { ...filters, from: '' },
+			});
 		}
 		if (filters.to) {
-			out.push({ key: 'to', label: `until ${filters.to}`, cleared: { ...filters, to: '' } });
+			out.push({
+				key: 'to',
+				label: m.query_chip_until({ date: filters.to }),
+				cleared: { ...filters, to: '' },
+			});
 		}
 	}
 	if (filters.min || filters.max) {
@@ -171,7 +180,7 @@ function monthName(month: number, locale?: string): string {
 function dateLabel(understood: Understood, locale?: string): string {
 	const { from, to, month } = understood;
 	const name = month ? monthName(month, locale) : '';
-	if (!from || !to) return name ? `${name}, any year` : '';
+	if (!from || !to) return name ? m.query_month_any_year({ month: name }) : '';
 	const [year, last] = [from.slice(0, 4), to.slice(0, 4)];
 	if (!from.endsWith('-01-01') || !to.endsWith('-12-31')) {
 		return `${monthName(Number(from.slice(5, 7)), locale)} ${year}`;
@@ -204,7 +213,7 @@ export function understoodChips(
 	const kinds: [UnderstoodTerm['kind'], string][] = [
 		['date', dateLabel(understood, locale)],
 		['amount', amountLabel(understood, locale)],
-		['latest', understood.latest ? 'Newest first' : ''],
+		['latest', understood.latest ? m.query_newest_first() : ''],
 	];
 	for (const [kind, label] of kinds) {
 		const terms = understood.terms.filter((term) => term.kind === kind);

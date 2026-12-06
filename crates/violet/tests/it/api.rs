@@ -161,6 +161,26 @@ async fn health_status_and_unknown_endpoints() {
 }
 
 #[tokio::test]
+async fn version_and_ui_config_answer_without_a_session() {
+	let api = Api::new().await;
+	assert_eq!(
+		api.get("/version").await.json(),
+		json!({"version": env!("CARGO_PKG_VERSION")})
+	);
+	assert_eq!(
+		api.get("/ui-config").await.json(),
+		json!({"feedback_url": null})
+	);
+	api.harness
+		.server
+		.set_feedback_url("https://feedback.example".into());
+	assert_eq!(
+		api.get("/ui-config").await.json(),
+		json!({"feedback_url": "https://feedback.example"})
+	);
+}
+
+#[tokio::test]
 async fn search_and_facets() {
 	let api = Api::new().await;
 	let all = api.ok("/api/search").await;

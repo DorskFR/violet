@@ -2,6 +2,7 @@
 	import { Badge, Button, Checkbox, Input, Modal, Text } from '@dorsk/tsumikit';
 	import { api, type Hit } from '#lib/api';
 	import { formatDate, pageCount } from '#lib/format';
+	import { m } from '#lib/paraglide/messages.js';
 	import Snippet from './Snippet.svelte';
 
 	let {
@@ -45,7 +46,7 @@
 				} catch (e) {
 					if (run === request) {
 						hits = [];
-						failure = e instanceof Error ? e.message : 'The search could not be run.';
+						failure = e instanceof Error ? e.message : m.merge_search_failed();
 					}
 				} finally {
 					if (run === request) loading = false;
@@ -69,18 +70,17 @@
 			await onmerge([id, ...picked.map((p) => p.id)]);
 			open = false;
 		} catch (e) {
-			failure = e instanceof Error ? e.message : 'The documents could not be merged.';
+			failure = e instanceof Error ? e.message : m.merge_failed();
 		} finally {
 			busy = false;
 		}
 	}
 </script>
 
-<Modal bind:open title="Merge with other documents" size="lg" {busy}>
+<Modal bind:open title={m.merge_title()} size="lg" {busy}>
 	{#snippet body()}
 		<Text as="p" tone="muted" size="sm">
-			The pages of the documents you pick are added after "{title}", in the order you pick them.
-			The originals are kept, and the merge can be undone from Activity.
+			{m.merge_intro({ title })}
 		</Text>
 		<div class="search">
 			<Input
@@ -89,13 +89,13 @@
 				grow
 				clearable
 				autocomplete="off"
-				placeholder="Find the documents to add"
-				aria-label="Find documents to merge"
+				placeholder={m.merge_search_placeholder()}
+				aria-label={m.merge_search_label()}
 				bind:value={text}
 			/>
 		</div>
 		{#if picked.length}
-			<div class="picked" aria-label="Picked documents">
+			<div class="picked" aria-label={m.merge_picked_label()}>
 				{#each picked as hit, i (hit.id)}
 					<Badge
 						size="sm"
@@ -103,7 +103,7 @@
 						truncate
 						maxWidth="16rem"
 						removable
-						actionLabel="Remove {hit.title}"
+						actionLabel={m.merge_remove_picked({ title: hit.title })}
 						onremove={() => toggle(hit)}
 					>
 						{i + 2}. {hit.title}
@@ -115,7 +115,7 @@
 			{#each hits as hit (hit.id)}
 				<li>
 					<Checkbox
-						label="Add {hit.title}"
+						label={m.merge_add_hit({ title: hit.title })}
 						labelHidden
 						checked={isPicked(hit)}
 						onchange={() => toggle(hit)}
@@ -136,7 +136,7 @@
 			{:else}
 				<li>
 					<Text tone="muted" size="sm">
-						{loading ? 'Searching…' : 'No other document matches these words.'}
+						{loading ? m.merge_searching() : m.merge_no_match()}
 					</Text>
 				</li>
 			{/each}
@@ -146,9 +146,9 @@
 		{/if}
 	{/snippet}
 	{#snippet footer()}
-		<Button onclick={() => (open = false)} disabled={busy}>Cancel</Button>
+		<Button onclick={() => (open = false)} disabled={busy}>{m.common_cancel()}</Button>
 		<Button variant="primary" disabled={picked.length === 0} loading={busy} onclick={confirm}>
-			{picked.length ? `Merge ${picked.length + 1} documents` : 'Merge'}
+			{picked.length ? m.merge_confirm_count({ count: picked.length + 1 }) : m.merge_confirm()}
 		</Button>
 	{/snippet}
 </Modal>

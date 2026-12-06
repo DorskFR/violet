@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { Button, Field, SectionHeader, Skeleton, Stack, Text, Textarea, toasts } from '@dorsk/tsumikit';
 	import { api, errorMessage } from '#lib/api';
+	import { m } from '#lib/paraglide/messages.js';
 	import { parseHosts, SCAN_PORT } from '#lib/scan';
 
 	const uid = $props.id();
@@ -23,7 +24,7 @@
 			text = answer.hosts.join('\n');
 			loadError = '';
 		} catch (e) {
-			loadError = errorMessage(e, 'The scanner hosts could not be loaded.');
+			loadError = errorMessage(e, m.scanner_hosts_load_failed());
 		}
 	}
 
@@ -38,11 +39,9 @@
 			const answer = await api.saveScannerHosts(parseHosts(text));
 			hosts = answer.hosts;
 			text = answer.hosts.join('\n');
-			toasts.ok(
-				answer.hosts.length === 1 ? '1 scanner host saved' : `${answer.hosts.length} scanner hosts saved`,
-			);
+			toasts.ok(m.scanner_hosts_saved({ count: answer.hosts.length }));
 		} catch (e) {
-			saveError = errorMessage(e, 'The scanner hosts could not be saved.');
+			saveError = errorMessage(e, m.scanner_hosts_save_failed());
 		} finally {
 			saving = false;
 		}
@@ -50,23 +49,22 @@
 </script>
 
 <Stack gap="var(--sp-2)">
-	<SectionHeader title="Scanners" level={2} size="sm" count={hosts?.length || undefined} />
+	<SectionHeader title={m.scanner_hosts_title()} level={2} size="sm" count={hosts?.length || undefined} />
 	<Text as="p" tone="muted" size="sm">
-		The machines running a SANE daemon (saned) that the Scan page reads pages from. violet connects
-		to no other host.
+		{m.scanner_hosts_intro()}
 	</Text>
 	{#if loadError && !hosts}
 		<Text as="p" tone="danger" size="sm" role="alert">{loadError}</Text>
 		<div>
-			<Button size="sm" onclick={load}>Try again</Button>
+			<Button size="sm" onclick={load}>{m.common_try_again()}</Button>
 		</div>
 	{:else if !hosts}
 		<Skeleton lines={3} />
 	{:else}
 		<Field
-			label="Scanner hosts"
+			label={m.scanner_hosts_label()}
 			for="{uid}-hosts"
-			hint="One per line, as host or host:port; the port is {SCAN_PORT} when left out. IPv6 addresses go in brackets."
+			hint={m.scanner_hosts_hint({ port: SCAN_PORT })}
 			error={saveError || undefined}
 		>
 			<Textarea
@@ -83,7 +81,7 @@
 		</Field>
 		<div>
 			<Button size="sm" variant="primary" disabled={!dirty} loading={saving} onclick={save}>
-				Save scanner hosts
+				{m.scanner_hosts_save()}
 			</Button>
 		</div>
 	{/if}

@@ -16,6 +16,7 @@
 	import { type AuthState, api, errorMessage, type Me } from '#lib/api';
 	import { hasSession, safeNext, signInError } from '#lib/auth';
 	import { signInWithAutofill, signInWithPasskey, signUp } from '#lib/passkeys';
+	import { m } from '#lib/paraglide/messages.js';
 	import { loginIs, signedInAs } from '#lib/session.svelte.ts';
 	import { passkeyError, passkeysSupported } from '@dorsk/kagi';
 
@@ -42,7 +43,7 @@
 			loginIs(auth);
 			if (auth.user) signedInAs(auth.user);
 		} catch (e) {
-			loadError = errorMessage(e, 'The sign-in page could not be loaded.');
+			loadError = errorMessage(e, m.login_load_failed());
 		}
 	}
 
@@ -66,7 +67,7 @@
 		signInWithAutofill(controller.signal)
 			.then((me) => (me ? signedIn(me) : undefined))
 			.catch((e) => {
-				if (!controller.signal.aborted) failure = explain(e, 'Signing in failed.');
+				if (!controller.signal.aborted) failure = explain(e, m.login_failed());
 			});
 		return () => controller.abort();
 	});
@@ -90,33 +91,33 @@
 		event.preventDefault();
 		const who = name.trim();
 		if (!who) {
-			failure = 'Choose a name to sign in with.';
+			failure = m.login_name_missing();
 			return;
 		}
 		if (!token.trim()) {
-			failure = 'Paste the setup token.';
+			failure = m.login_token_missing();
 			return;
 		}
-		attempt(() => signUp(who, token.trim()), 'The account could not be created.');
+		attempt(() => signUp(who, token.trim()), m.login_create_failed());
 	}
 
 	function signIn(event: SubmitEvent) {
 		event.preventDefault();
 		const who = name.trim();
 		if (!withPassword) {
-			attempt(() => signInWithPasskey(who || undefined), 'Signing in failed.');
+			attempt(() => signInWithPasskey(who || undefined), m.login_failed());
 			return;
 		}
 		if (!who || !password) {
-			failure = 'Type your name and your password.';
+			failure = m.login_credentials_missing();
 			return;
 		}
-		attempt(() => api.login(who, password), 'Signing in failed.');
+		attempt(() => api.login(who, password), m.login_failed());
 	}
 </script>
 
 <svelte:head>
-	<title>{auth?.setup ? 'Create your account' : 'Sign in'} · violet</title>
+	<title>{auth?.setup ? m.login_page_title_setup() : m.login_page_title()}</title>
 </svelte:head>
 
 <div class="page login">
@@ -124,34 +125,36 @@
 		<EmptyState
 			tone="danger"
 			icon="alert-circle"
-			title="The sign-in page did not load"
+			title={m.login_load_error_title()}
 			description={loadError}
-			actionLabel="Try again"
+			actionLabel={m.login_try_again()}
 			onAction={load}
 		/>
 	{:else if !auth}
 		<Skeleton lines={6} />
 	{:else if auth.mode === 'off'}
-		<Callout tone="info" title="Signing in is turned off">
-			This server does not use accounts. Scripts and devices use a token.
+		<Callout tone="info" title={m.login_off_title()}>
+			{m.login_off_body()}
 		</Callout>
 		<div>
-			<Button variant="primary" onclick={() => goto(next)}>Continue</Button>
+			<Button variant="primary" onclick={() => goto(next)}>{m.login_continue()}</Button>
 		</div>
 	{:else if hasSession(auth.user) && auth.user}
-		<Callout tone="ok" title="You are signed in">Signed in as {auth.user.name}.</Callout>
+		<Callout tone="ok" title={m.login_signed_in_title()}>
+			{m.login_signed_in_as({ name: auth.user.name ?? '' })}
+		</Callout>
 		<div>
-			<Button variant="primary" onclick={() => goto(next)}>Continue</Button>
+			<Button variant="primary" onclick={() => goto(next)}>{m.login_continue()}</Button>
 		</div>
 	{:else if auth.setup}
 		<Card padding="lg">
 			<form class="form" onsubmit={create} novalidate>
 				<Stack gap="var(--sp-3)">
-					<Heading level={1} size="lg">Create your account</Heading>
+					<Heading level={1} size="lg">{m.login_setup_heading()}</Heading>
 					<Text as="p" tone="muted" size="sm">
-						You become the admin. This device keeps a passkey for you: no password.
+						{m.login_setup_intro()}
 					</Text>
-					<Field label="Name" for="{uid}-name">
+					<Field label={m.login_name()} for="{uid}-name">
 						<Input
 							id="{uid}-name"
 							bind:value={name}
@@ -162,9 +165,9 @@
 						/>
 					</Field>
 					<Field
-						label="Setup token"
+						label={m.login_setup_token()}
 						for="{uid}-token"
-						hint="Run violet setup-token on the server to print it."
+						hint={m.login_setup_token_hint()}
 					>
 						<Input
 							id="{uid}-token"
@@ -180,11 +183,11 @@
 					{/if}
 					{#if canPasskey}
 						<Button type="submit" variant="primary" block loading={busy}>
-							Create with a passkey
+							{m.login_create_with_passkey()}
 						</Button>
 					{:else}
-						<Callout tone="warn" title="This browser cannot create passkeys">
-							Open violet in a recent browser on your phone or computer.
+						<Callout tone="warn" title={m.login_no_passkeys_title()}>
+							{m.login_no_passkeys_body()}
 						</Callout>
 					{/if}
 				</Stack>
@@ -194,11 +197,11 @@
 		<Card padding="lg">
 			<form class="form" onsubmit={signIn} novalidate>
 				<Stack gap="var(--sp-3)">
-					<Heading level={1} size="lg">Sign in</Heading>
+					<Heading level={1} size="lg">{m.login_heading()}</Heading>
 					<Field
-						label="Name"
+						label={m.login_name()}
 						for="{uid}-name"
-						hint={withPassword ? undefined : 'Optional with a passkey.'}
+						hint={withPassword ? undefined : m.login_name_hint()}
 					>
 						<Input
 							id="{uid}-name"
@@ -209,7 +212,7 @@
 						/>
 					</Field>
 					{#if withPassword}
-						<Field label="Password" for="{uid}-password">
+						<Field label={m.login_password()} for="{uid}-password">
 							<Input
 								id="{uid}-password"
 								type="password"
@@ -223,11 +226,11 @@
 					{/if}
 					{#if withPassword || !canPasskey}
 						<Button type="submit" variant="primary" block loading={busy}>
-							Sign in with the password
+							{m.login_with_password()}
 						</Button>
 					{:else}
 						<Button type="submit" variant="primary" block loading={busy}>
-							Sign in with a passkey
+							{m.login_with_passkey()}
 						</Button>
 					{/if}
 					{#if canPasskey}
@@ -240,7 +243,7 @@
 								failure = '';
 							}}
 						>
-							{withPassword ? 'Use a passkey instead' : 'Use a password instead'}
+							{withPassword ? m.login_use_passkey() : m.login_use_password()}
 						</Button>
 					{/if}
 				</Stack>

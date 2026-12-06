@@ -18,6 +18,7 @@
 	import { currencyChoices, fileName, formatAmount, formatBytes, formatDate, pageCount } from '#lib/format';
 	import { type Draft, type DraftErrors, draftOf, factLabel, patchOf } from '#lib/metadata';
 	import { EMPTY_FILTERS, filtersHref } from '#lib/query';
+	import { m } from '#lib/paraglide/messages.js';
 
 	let {
 		doc,
@@ -65,20 +66,20 @@
 			await onsave(result.patch);
 			draft = null;
 		} catch (err) {
-			failure = err instanceof Error ? err.message : 'The change could not be saved.';
+			failure = err instanceof Error ? err.message : m.metadata_save_failed();
 		} finally {
 			saving = false;
 		}
 	}
 
 	const rows = $derived<KeyValueRow[]>([
-		{ label: 'Area', value: areaValue },
-		{ label: 'Type', value: typeValue },
-		...(sidecar.issuer ? [{ label: 'Issuer', value: issuerValue }] : []),
-		{ label: 'Date', value: sidecar.date ? formatDate(sidecar.date) : 'Not dated' },
-		{ label: 'Pages', value: pageCount(sidecar.pages.length) },
-		{ label: 'File', value: fileValue },
-		{ label: 'Filed', value: filedValue },
+		{ label: m.metadata_area(), value: areaValue },
+		{ label: m.metadata_type(), value: typeValue },
+		...(sidecar.issuer ? [{ label: m.metadata_issuer(), value: issuerValue }] : []),
+		{ label: m.metadata_date(), value: sidecar.date ? formatDate(sidecar.date) : m.metadata_not_dated() },
+		{ label: m.metadata_pages(), value: pageCount(sidecar.pages.length) },
+		{ label: m.metadata_file(), value: fileValue },
+		{ label: m.metadata_filed(), value: filedValue },
 	]);
 </script>
 
@@ -93,8 +94,8 @@
 {/snippet}
 {#snippet fileValue()}
 	<span class="file">
-		<Link href={fileUrl(sidecar.id)} target="_blank" rel="noopener">Open</Link>
-		<Link href={fileUrl(sidecar.id)} download={fileName(doc.path)}>Download</Link>
+		<Link href={fileUrl(sidecar.id)} target="_blank" rel="noopener">{m.metadata_open()}</Link>
+		<Link href={fileUrl(sidecar.id)} download={fileName(doc.path)}>{m.metadata_download()}</Link>
 		<Text tone="muted" size="sm" numeric>{formatBytes(doc.size)}</Text>
 	</span>
 {/snippet}
@@ -102,19 +103,19 @@
 	<Timestamp value={sidecar.created_at} mode="relative" />
 {/snippet}
 
-<section aria-label="Details">
+<section aria-label={m.metadata_details()}>
 	{#if draft}
 		<form onsubmit={save} novalidate>
 			<Stack gap="var(--sp-3)">
-				<SectionHeader title="Edit details" level={2} size="sm" />
-				<Field label="Title" for="{uid}-title" error={errors.title}>
+				<SectionHeader title={m.metadata_edit_details()} level={2} size="sm" />
+				<Field label={m.metadata_title()} for="{uid}-title" error={errors.title}>
 					<Input id="{uid}-title" bind:value={draft.title} autocomplete="off" />
 				</Field>
 				<div class="pair">
-					<Field label="Area" for="{uid}-area" error={errors.area}>
+					<Field label={m.metadata_area()} for="{uid}-area" error={errors.area}>
 						<Input id="{uid}-area" bind:value={draft.area} list="{uid}-areas" autocomplete="off" />
 					</Field>
-					<Field label="Type" for="{uid}-type" error={errors.doc_type}>
+					<Field label={m.metadata_type()} for="{uid}-type" error={errors.doc_type}>
 						<Input
 							id="{uid}-type"
 							bind:value={draft.doc_type}
@@ -124,7 +125,7 @@
 					</Field>
 				</div>
 				<div class="pair">
-					<Field label="Issuer" for="{uid}-issuer">
+					<Field label={m.metadata_issuer()} for="{uid}-issuer">
 						<Input
 							id="{uid}-issuer"
 							bind:value={draft.issuer}
@@ -132,35 +133,35 @@
 							autocomplete="off"
 						/>
 					</Field>
-					<Field label="Date" for="{uid}-date" error={errors.date}>
+					<Field label={m.metadata_date()} for="{uid}-date" error={errors.date}>
 						<Input id="{uid}-date" type="date" bind:value={draft.date} />
 					</Field>
 				</div>
-				<Field label="Tags" for="{uid}-tags" hint="Separated by commas.">
+				<Field label={m.metadata_tags()} for="{uid}-tags" hint={m.common_separated_by_commas()}>
 					<Input id="{uid}-tags" bind:value={draft.tags} autocomplete="off" />
 				</Field>
 
 				<Stack gap="var(--sp-2)">
-					<Text variant="label" tone="muted">Facts</Text>
+					<Text variant="label" tone="muted">{m.metadata_facts()}</Text>
 					{#each draft.facts as fact, i (i)}
-						<div class="fact-edit" role="group" aria-label="Fact {i + 1}">
+						<div class="fact-edit" role="group" aria-label={m.metadata_fact({ number: i + 1 })}>
 							<Input
 								bind:value={fact.key}
-								placeholder="total"
-								aria-label="Fact {i + 1} name"
+								placeholder={m.metadata_fact_key_placeholder()}
+								aria-label={m.metadata_fact_name({ number: i + 1 })}
 								autocomplete="off"
 							/>
 							<Input
 								bind:value={fact.value}
-								placeholder="as printed"
-								aria-label="Fact {i + 1} value as printed"
+								placeholder={m.metadata_fact_value_placeholder()}
+								aria-label={m.metadata_fact_value({ number: i + 1 })}
 								autocomplete="off"
 							/>
 							<Input
 								bind:value={fact.amount}
-								placeholder="amount"
+								placeholder={m.metadata_fact_amount_placeholder()}
 								inputmode="decimal"
-								aria-label="Fact {i + 1} amount"
+								aria-label={m.metadata_fact_amount({ number: i + 1 })}
 								autocomplete="off"
 							/>
 							<Input
@@ -168,12 +169,12 @@
 								placeholder="JPY"
 								maxlength={3}
 								list="{uid}-currencies"
-								aria-label="Fact {i + 1} currency"
+								aria-label={m.metadata_fact_currency({ number: i + 1 })}
 								autocomplete="off"
 							/>
 							<IconButton
 								icon="x"
-								label="Remove fact {i + 1}"
+								label={m.metadata_remove_fact({ number: i + 1 })}
 								variant="ghost"
 								box="sm"
 								type="button"
@@ -193,17 +194,17 @@
 							type="button"
 							onclick={() => draft?.facts.push({ key: '', value: '', amount: '', currency: '' })}
 						>
-							Add a fact
+							{m.metadata_add_fact()}
 						</Button>
 					</div>
 				</Stack>
 
 				{#if failure}
-					<Callout tone="danger" title="Not saved">{failure}</Callout>
+					<Callout tone="danger" title={m.metadata_not_saved()}>{failure}</Callout>
 				{/if}
 				<div class="buttons">
-					<Button type="button" disabled={saving} onclick={() => (draft = null)}>Cancel</Button>
-					<Button type="submit" variant="primary" loading={saving}>Save</Button>
+					<Button type="button" disabled={saving} onclick={() => (draft = null)}>{m.common_cancel()}</Button>
+					<Button type="submit" variant="primary" loading={saving}>{m.common_save()}</Button>
 				</div>
 			</Stack>
 			<datalist id="{uid}-areas">
@@ -221,9 +222,9 @@
 		</form>
 	{:else}
 		<Stack gap="var(--sp-4)">
-			<SectionHeader title="Details" level={2} size="sm">
+			<SectionHeader title={m.metadata_details()} level={2} size="sm">
 				{#snippet actions()}
-					<Button size="sm" onclick={edit}>Edit</Button>
+					<Button size="sm" onclick={edit}>{m.common_edit()}</Button>
 				{/snippet}
 			</SectionHeader>
 			{#if sidecar.summary}
@@ -231,7 +232,7 @@
 			{/if}
 			<KeyValue {rows} dense />
 			{#if sidecar.tags.length}
-				<div class="tags" aria-label="Tags">
+				<div class="tags" aria-label={m.metadata_tags()}>
 					{#each sidecar.tags as tag (tag)}
 						<Link href={search({ tags: [tag] })} tone="muted">#{tag}</Link>
 					{/each}
@@ -239,7 +240,7 @@
 			{/if}
 			{#if sidecar.facts.length}
 				<Stack gap="var(--sp-2)">
-					<Text variant="label" tone="muted">Facts</Text>
+					<Text variant="label" tone="muted">{m.metadata_facts()}</Text>
 					<dl class="facts">
 						{#each sidecar.facts as fact, i (i)}
 							<dt>{factLabel(fact.key)}</dt>

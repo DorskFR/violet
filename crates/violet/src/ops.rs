@@ -7,7 +7,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Deserializer, Serialize};
-use time::OffsetDateTime;
 use uuid::Uuid;
 use violet_core::{
 	Action, DatePrecision, DuplicateCopy, Entry, Fact, Index, Job, JobQueue, JobState, Library,
@@ -107,10 +106,6 @@ pub struct Status {
 	pub journal: Option<String>,
 }
 
-pub fn now() -> OffsetDateTime {
-	OffsetDateTime::now_utc()
-}
-
 pub fn extension_of(path: &Path) -> String {
 	naming::extension(&path.file_name().unwrap_or_default().to_string_lossy()).unwrap_or_default()
 }
@@ -141,7 +136,7 @@ pub fn record(
 	let actor: Actor = actor.into();
 	let entry = Entry {
 		id: Uuid::new_v4(),
-		at: now(),
+		at: app.now(),
 		actor: actor.actor.clone(),
 		on_behalf_of: actor.on_behalf_of.clone(),
 		action,
@@ -294,7 +289,7 @@ impl<'a> Change<'a> {
 		let actor: Actor = actor.into();
 		let entry = Entry {
 			id: self.pending.entry,
-			at: now(),
+			at: self.app.now(),
 			actor: actor.actor.clone(),
 			on_behalf_of: actor.on_behalf_of.clone(),
 			action,
@@ -665,7 +660,7 @@ pub fn update_as(app: &App, by: &User, id: Uuid, patch: Patch) -> Result<Changed
 		});
 	}
 	sidecar.confidence = 1.0;
-	sidecar.updated_at = now();
+	sidecar.updated_at = app.now();
 	let summary = |from: &Path, to: &Path| {
 		if from == to {
 			format!("Edited {}", to.display())
@@ -737,7 +732,7 @@ pub fn apply_analysis_as(
 			result: view(&app.library, &index, from, sidecar)?,
 		});
 	}
-	sidecar.updated_at = now();
+	sidecar.updated_at = app.now();
 	let summary = |from: &Path, to: &Path| {
 		if from == to {
 			format!("Read {} again", to.display())
@@ -822,10 +817,10 @@ pub fn refile_as(
 				result: view(&app.library, &index, from, sidecar)?,
 			});
 		}
-		sidecar.updated_at = now();
+		sidecar.updated_at = app.now();
 		return store_metadata(app, &mut index, actor, (from, before), sidecar, describe);
 	}
-	sidecar.updated_at = now();
+	sidecar.updated_at = app.now();
 	let mut change = Change::begin(app, &mut index)?;
 	let original = change.remove(&from, &before)?;
 	let to = free_path(&app.library, &naming::document_path(&sidecar, ext), None);
@@ -941,7 +936,7 @@ pub fn split_as(
 	let total = violet_pdf::page_count(&bytes)?;
 	covers_once(groups, total)?;
 	let parts = violet_pdf::split(&bytes, groups)?;
-	let at = now();
+	let at = app.now();
 	let mut change = Change::begin(app, &mut index)?;
 	let mut into = Vec::with_capacity(parts.len());
 	for (position, (part, pages)) in parts.iter().zip(groups).enumerate() {
@@ -996,7 +991,7 @@ fn edit_pages(
 	let edited = edit(&bytes, &mut sidecar)?;
 	let original = preserve(&app.library, &path, &bytes, &before)?;
 	sidecar.sha256 = hash::sha256(&edited);
-	sidecar.updated_at = now();
+	sidecar.updated_at = app.now();
 	let mut change = Change::begin(app, &mut index)?;
 	change.replace(&path, &edited, &sidecar, &before, original.clone())?;
 	let summary = format!("{detail} of {}", path.display());
@@ -1117,7 +1112,7 @@ pub fn not_duplicate_as(app: &App, by: &User, id: Uuid, of: Uuid) -> Result<Chan
 			result: view(&app.library, &index, path, sidecar)?,
 		});
 	}
-	let at = now();
+	let at = app.now();
 	let marked = |mut sidecar: Sidecar, other: Uuid| {
 		if !sidecar.not_duplicates.contains(&other) {
 			sidecar.not_duplicates.push(other);
@@ -1169,7 +1164,7 @@ pub fn merge_as(app: &App, by: &User, ids: &[Uuid]) -> Result<Changed<DocumentVi
 		.collect();
 	let merged = violet_pdf::merge(&slices)?;
 
-	let at = now();
+	let at = app.now();
 	let mut sidecar = parents[0].1.clone();
 	sidecar.id = Uuid::new_v4();
 	sidecar.pages.clear();

@@ -1,6 +1,7 @@
 //! The library on disk: folder layout, sidecars, file naming, the SQLite index, the journal and
 //! the job queue. Files and sidecars are the source of truth; the index is rebuilt from them.
 
+pub mod clock;
 pub mod connectors;
 pub mod duplicates;
 pub mod hash;
@@ -13,6 +14,7 @@ pub mod sessions;
 pub mod sidecar;
 mod synonyms;
 
+pub use clock::{Clock, FakeClock, SystemClock};
 pub use connectors::{ConnectorAdded, ConnectorDefinition, ConnectorRun, ConnectorStore};
 pub use index::{
 	ConnectorHint, ConnectorItem, ConnectorItemRecord, ConnectorItemStatus, ConnectorSummary,

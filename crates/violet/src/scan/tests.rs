@@ -641,9 +641,12 @@ async fn sessions_are_bounded_discarded_and_expire() {
 	));
 	app.scans.create(&alex).unwrap();
 
-	let short = Scans::new(Duration::from_millis(1));
+	let clock = Arc::new(violet_core::FakeClock::new(OffsetDateTime::UNIX_EPOCH));
+	let short = Scans::new(Duration::from_secs(60), clock.clone());
 	let kept = short.create(&alex).unwrap();
-	std::thread::sleep(Duration::from_millis(5));
+	clock.advance(time::Duration::seconds(59));
+	assert_eq!(short.sweep(), 0);
+	clock.advance(time::Duration::seconds(1));
 	assert_eq!(short.sweep(), 1);
 	assert!(matches!(
 		short.view(kept.id, &alex),

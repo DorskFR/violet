@@ -2,3 +2,6 @@ node_modules
 build
 .svelte-kit
 vite.config.ts.timestamp-*
+src/lib/paraglide
+project.inlang/cache
+project.inlang/.gitignore

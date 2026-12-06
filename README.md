@@ -30,7 +30,7 @@ PDFs, scans, photos, office files and emails go into the inbox of a user's libra
 # compose.yaml
 services:
   violet:
-    image: ghcr.io/dorskfr/violet:0.7.0
+    image: ghcr.io/dorskfr/violet:0.15.0
     ports: ["8080:8080"]
     volumes: ["./docs:/library"]
     environment:
@@ -62,6 +62,7 @@ Open http://localhost:8080. Filed documents appear within seconds per text page;
 | `VIOLET_PUBLIC_URL` | unset | Origin the browser uses, e.g. `https://violet.example` (https unless `localhost`); required unless `VIOLET_LOGIN` is `off` (passkeys are bound to it) |
 | `VIOLET_SETUP_TOKEN` | generated | Token that creates the first admin; without it violet writes one to `.setup-token` at the root, printed by `violet setup-token` |
 | `VIOLET_TRUSTED_PROXIES` | unset | Addresses or CIDR blocks whose `X-Forwarded-For` is believed for the login rate limit |
+| `VIOLET_FEEDBACK_URL` | unset | Endpoint the UI's feedback panel sends reports to; unset hides the panel |
 
 Library layout: [crates/violet-core/src/library.rs](crates/violet-core/src/library.rs). HTTP API: [docs/api.md](docs/api.md). Scanning from SANE scanners: [docs/scanning.md](docs/scanning.md).
 
@@ -90,7 +91,7 @@ violet reindex                    # rebuild the index from sidecars; drift is li
 git clone https://github.com/DorskFR/violet && cd violet
 make test
 make run   # server on :8080 over ./library
-make dev   # UI on :5173, proxying /api
+make dev   # UI on :5173, proxying the API
 ```
 
 ## License

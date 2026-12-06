@@ -26,7 +26,7 @@ use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 use violet_core::{
-	ConnectorAdded, ConnectorHint, ConnectorItem, ConnectorItemRecord, ConnectorItemStatus,
+	Clock, ConnectorAdded, ConnectorHint, ConnectorItem, ConnectorItemRecord, ConnectorItemStatus,
 	ConnectorSource, ConnectorStore, hash,
 };
 
@@ -415,6 +415,7 @@ pub struct Connectors {
 	slots: Mutex<Vec<Arc<Slot>>>,
 	looping: AtomicBool,
 	tasks: Mutex<Vec<tokio::task::AbortHandle>>,
+	clock: Arc<dyn Clock>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -480,7 +481,7 @@ fn missing(name: &str) -> Error {
 
 impl Connectors {
 	/// Opens the connectors kept at `store`. None runs before [`spawn`].
-	pub fn open(kinds: Kinds, store: &Path) -> anyhow::Result<Arc<Self>> {
+	pub fn open(kinds: Kinds, store: &Path, clock: Arc<dyn Clock>) -> anyhow::Result<Arc<Self>> {
 		let store = ConnectorStore::open(store)
 			.map_err(|error| anyhow!("cannot open {}: {error}", store.display()))?;
 		let mut slots = Vec::new();
@@ -498,6 +499,7 @@ impl Connectors {
 			kinds,
 			slots: Mutex::new(slots),
 			looping: AtomicBool::new(false),
+			clock,
 			tasks: Mutex::default(),
 		}))
 	}
@@ -731,7 +733,7 @@ impl Connectors {
 
 	fn finish(&self, slot: &Slot, config: &Arc<ConnectorConfig>, outcome: &anyhow::Result<Report>) {
 		let name = &config.name;
-		let now = OffsetDateTime::now_utc();
+		let now = self.clock.now();
 		let (error, report) = match outcome {
 			Ok(report) if report.errors.is_empty() => (None, Some(report)),
 			Ok(report) => (Some(report.errors.join("; ")), Some(report)),
@@ -780,7 +782,11 @@ pub fn start(app: &Arc<App>) -> anyhow::Result<Vec<JoinHandle<()>>> {
 			tracing::warn!("{variable} is set and ignored: {instead}");
 		}
 	}
-	let connectors = Connectors::open(kinds::builtin(), &app.library.connectors_path())?;
+	let connectors = Connectors::open(
+		kinds::builtin(),
+		&app.library.connectors_path(),
+		app.clock(),
+	)?;
 	app.set_connectors(connectors.clone())
 		.map_err(|_| anyhow!("connectors are already set up"))?;
 	Ok(spawn(app, &connectors))
@@ -809,7 +815,7 @@ async fn run_loop(app: Arc<App>, connectors: Arc<Connectors>, slot: Arc<Slot>) {
 		let Some(config) = slot.config() else {
 			return;
 		};
-		let now = OffsetDateTime::now_utc();
+		let now = connectors.clock.now();
 		let wait = match connectors.due(&config, &slot, now) {
 			Ok(Some(due)) if due <= now => None,
 			Ok(Some(due)) => Some(
@@ -1220,13 +1226,7 @@ fn connector_view(
 /// One connector as the settings show it.
 pub fn one(app: &App, connectors: &Connectors, name: &str) -> Result<ConnectorView> {
 	let (config, slot) = connectors.known(name)?;
-	connector_view(
-		connectors,
-		&app.index(),
-		&config,
-		&slot,
-		OffsetDateTime::now_utc(),
-	)
+	connector_view(connectors, &app.index(), &config, &slot, app.now())
 }
 
 /// The connectors of the library, their schedules and last runs, and the newest remote
@@ -1234,7 +1234,7 @@ pub fn one(app: &App, connectors: &Connectors, name: &str) -> Result<ConnectorVi
 pub fn view(app: &App, connectors: &Connectors) -> Result<ConnectorsView> {
 	let slots = connectors.slots().clone();
 	let index = app.index();
-	let now = OffsetDateTime::now_utc();
+	let now = app.now();
 	let mut views = Vec::new();
 	for slot in &slots {
 		if let Some(config) = slot.config() {
@@ -1296,7 +1296,8 @@ mod tests {
 	fn asking(dir: &Path) -> (Arc<App>, Arc<Connectors>) {
 		let kinds = Kinds::new().with("asks", |_| Ok(Box::new(Asks)));
 		let app = App::open(dir.join("root"), crate::Models::default()).unwrap();
-		let connectors = Connectors::open(kinds, &app.library.connectors_path()).unwrap();
+		let connectors =
+			Connectors::open(kinds, &app.library.connectors_path(), app.clock()).unwrap();
 		let input = serde_json::from_value(serde_json::json!({
 			"name": "a", "kind": "asks", "username": "u", "password": "p", "schedule": "every 1d",
 		}))
@@ -1308,8 +1309,8 @@ mod tests {
 	#[tokio::test]
 	async fn a_login_left_waiting_for_its_code_is_dropped_after_a_while() {
 		let dir = tempfile::tempdir().unwrap();
-		let (_app, connectors) = asking(dir.path());
-		let now = OffsetDateTime::now_utc();
+		let (app, connectors) = asking(dir.path());
+		let now = app.now();
 		assert_eq!(login(&connectors, "a").await.unwrap().auth, Auth::NeedsCode);
 		assert_eq!(connectors.next_run("a", now).unwrap(), None);
 

@@ -587,7 +587,7 @@ async fn requests_need_a_known_user_once_there_is_a_users_file() {
 async fn an_expired_token_is_refused() {
 	let house = household(None).await;
 	let app = &house.api.harness.app;
-	let soon = time::OffsetDateTime::now_utc() + time::Duration::seconds(1);
+	let soon = app.now() + time::Duration::seconds(1);
 	let (secret, _) = users::add_token(
 		app,
 		&User::implicit(),
@@ -602,7 +602,7 @@ async fn an_expired_token_is_refused() {
 		house.api.get("/api/me", As::Token(&secret)).await.status,
 		StatusCode::OK
 	);
-	let past = time::OffsetDateTime::now_utc() - time::Duration::seconds(1);
+	let past = app.now() - time::Duration::seconds(1);
 	assert!(
 		users::add_token(
 			app,
@@ -615,7 +615,7 @@ async fn an_expired_token_is_refused() {
 		)
 		.is_err()
 	);
-	tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+	house.api.harness.clock.advance(time::Duration::seconds(1));
 	let answer = house.api.get("/api/me", As::Token(&secret)).await;
 	assert_eq!(answer.status, StatusCode::UNAUTHORIZED);
 	assert!(answer.json()["error"].as_str().unwrap().contains("expired"));

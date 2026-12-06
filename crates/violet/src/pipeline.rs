@@ -759,7 +759,7 @@ fn apply(
 		.collect();
 
 	let count = pages.len() as u32;
-	let at = ops::now();
+	let at = app.now();
 	let mail = index.mail_hint(&input.sha256)?;
 	let connector = index.connector_hint(&input.sha256)?;
 	let mut change = ops::Change::begin(app, &mut index)?;

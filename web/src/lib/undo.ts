@@ -1,3 +1,4 @@
+import { m } from '#lib/paraglide/messages.js';
 export type UndoToast = {
 	tone: 'ok';
 	action?: { label: string; run: () => Promise<void> };
@@ -25,11 +26,11 @@ export function announce(
 	deps.show(message, {
 		tone: 'ok',
 		action: {
-			label: 'Undo',
+			label: m.undo_action(),
 			run: async () => {
 				await deps.undo(entry);
 				await restored();
-				deps.show('Undone', { tone: 'ok' });
+				deps.show(m.undo_done(), { tone: 'ok' });
 			},
 		},
 	});

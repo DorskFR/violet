@@ -1,3 +1,4 @@
+import { m } from '#lib/paraglide/messages.js';
 /**
  * Page groups for a split. A cut `n` separates page `n` from page `n + 1`; cuts outside
  * `1..pageCount-1` are ignored.
@@ -29,5 +30,7 @@ export function describeGroup(group: readonly number[]): string {
 	const first = group[0];
 	const last = group[group.length - 1];
 	if (first === undefined || last === undefined) return '';
-	return first === last ? `Page ${first}` : `Pages ${first}–${last}`;
+	return first === last
+		? m.split_group_page({ page: first })
+		: m.split_group_pages({ first, last });
 }

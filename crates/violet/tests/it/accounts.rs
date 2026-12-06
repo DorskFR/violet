@@ -61,6 +61,7 @@ impl Api {
 		let sessions = self.harness.app.auth.sessions().unwrap();
 		let (token, session) = login::open_session(
 			sessions,
+			self.harness.app.now().unix_timestamp(),
 			user,
 			passkey_credential(&[id; 16]),
 			"test".into(),

@@ -1,3 +1,4 @@
+import { m } from '#lib/paraglide/messages.js';
 import type { DocumentPatch, Fact, Sidecar } from './api';
 import { amountToInput, isIsoDate, parseAmount, parseTags } from './format';
 
@@ -46,11 +47,11 @@ export function patchOf(
 	const area = draft.area.trim();
 	const docType = draft.doc_type.trim();
 	const date = draft.date.trim();
-	if (!title) errors.title = 'A document needs a title.';
-	if (!area) errors.area = 'Pick the area it is filed under.';
-	else if (/[/\\]/.test(area)) errors.area = 'An area is one folder name, without slashes.';
-	if (!docType) errors.doc_type = 'Say what kind of document this is.';
-	if (date && !isIsoDate(date)) errors.date = 'Use a real date as YYYY-MM-DD, or leave it empty.';
+	if (!title) errors.title = m.metadata_error_title();
+	if (!area) errors.area = m.metadata_error_area();
+	else if (/[/\\]/.test(area)) errors.area = m.metadata_error_area_slash();
+	if (!docType) errors.doc_type = m.metadata_error_doc_type();
+	if (date && !isIsoDate(date)) errors.date = m.metadata_error_date();
 
 	const facts: Fact[] = [];
 	const factErrors: Record<number, string> = {};
@@ -61,18 +62,18 @@ export function patchOf(
 		const currency = f.currency.trim().toUpperCase();
 		if (!key && !value && !amountText) return;
 		if (!key) {
-			factErrors[i] = 'Name this fact, for example "total".';
+			factErrors[i] = m.metadata_error_fact_key();
 			return;
 		}
 		let amount: number | null = null;
 		if (amountText) {
 			if (!currency) {
-				factErrors[i] = 'An amount needs a currency, for example JPY.';
+				factErrors[i] = m.metadata_error_fact_currency();
 				return;
 			}
 			amount = parseAmount(amountText, currency);
 			if (amount === null) {
-				factErrors[i] = 'The amount is not a number.';
+				factErrors[i] = m.metadata_error_fact_amount();
 				return;
 			}
 		}

@@ -23,6 +23,7 @@
 	import { hasSession, loginHref, passwordProblem } from '#lib/auth';
 	import { session, signedInAs } from '#lib/session.svelte.ts';
 	import { addPasskey as createAndAdd } from '#lib/passkeys';
+	import { m } from '#lib/paraglide/messages.js';
 	import { passkeyError, passkeysSupported } from '@dorsk/kagi';
 
 	const uid = $props.id();
@@ -66,7 +67,7 @@
 			passkeys = k;
 			sessions = s;
 		} catch (e) {
-			error = errorMessage(e, 'Your account could not be loaded.');
+			error = errorMessage(e, m.account_load_failed());
 		}
 	}
 
@@ -80,7 +81,7 @@
 		event.preventDefault();
 		if (!me?.name) return;
 		if (me.password && !current) {
-			passwordFailure = 'Type your current password.';
+			passwordFailure = m.account_current_password_missing();
 			return;
 		}
 		const problem = passwordProblem(password, me.name, confirm);
@@ -95,9 +96,9 @@
 			current = password = confirm = '';
 			await refreshMe();
 			await load();
-			toasts.ok('Password changed. Your other sessions that used the old one have ended.');
+			toasts.ok(m.account_password_changed());
 		} catch (e) {
-			passwordFailure = errorMessage(e, 'The password could not be changed.');
+			passwordFailure = errorMessage(e, m.account_password_change_failed());
 		} finally {
 			passwordBusy = false;
 		}
@@ -112,9 +113,9 @@
 			keyName = '';
 			await refreshMe();
 			await load();
-			toasts.ok(`Passkey ${added.name} added`);
+			toasts.ok(m.account_passkey_added_toast({ name: added.name }));
 		} catch (e) {
-			keyFailure = passkeyError(e, 'The passkey could not be added.');
+			keyFailure = passkeyError(e, m.account_passkey_add_failed());
 		} finally {
 			keyBusy = false;
 		}
@@ -131,7 +132,7 @@
 		if (!renaming) return;
 		const to = renameTo.trim();
 		if (!to) {
-			renameFailure = 'A passkey needs a name.';
+			renameFailure = m.account_passkey_name_missing();
 			return;
 		}
 		renameBusy = true;
@@ -142,7 +143,7 @@
 			await refreshMe();
 			await load();
 		} catch (e) {
-			renameFailure = errorMessage(e, 'The passkey could not be renamed.');
+			renameFailure = errorMessage(e, m.account_passkey_rename_failed());
 		} finally {
 			renameBusy = false;
 		}
@@ -155,9 +156,9 @@
 			await api.removePasskey(name);
 			await refreshMe();
 			await load();
-			toasts.ok(`Passkey ${name} removed`);
+			toasts.ok(m.account_passkey_removed_toast({ name }));
 		} catch (e) {
-			toasts.error(errorMessage(e, 'The passkey could not be removed.'));
+			toasts.error(errorMessage(e, m.account_passkey_remove_failed()));
 		}
 	}
 
@@ -173,44 +174,44 @@
 			}
 			await load();
 		} catch (e) {
-			toasts.error(errorMessage(e, 'The session could not be ended.'));
+			toasts.error(errorMessage(e, m.account_session_end_failed()));
 		}
 	}
 </script>
 
 <svelte:head>
-	<title>Account · violet</title>
+	<title>{m.account_page_title()}</title>
 </svelte:head>
 
 <div class="page narrow">
-	<Heading level={1} size="lg">{me?.name ? `Account of ${me.name}` : 'Account'}</Heading>
+	<Heading level={1} size="lg">{me?.name ? m.account_heading_named({ name: me.name }) : m.account_heading()}</Heading>
 
 	{#if error && !passkeys}
 		<EmptyState
 			tone="danger"
 			icon="alert-circle"
-			title="Your account did not load"
+			title={m.account_load_error_title()}
 			description={error}
-			actionLabel="Try again"
+			actionLabel={m.account_try_again()}
 			onAction={load}
 		/>
 	{:else if !me}
 		<Skeleton lines={6} />
 	{:else if !hasSession(me)}
-		<Callout tone="info" title="Sign in first">
-			Passkeys and sessions belong to an account. Sign in with yours to manage them.
+		<Callout tone="info" title={m.account_sign_in_first_title()}>
+			{m.account_sign_in_first_body()}
 			{#snippet actions()}
-				<Button size="sm" variant="primary" href={loginHref('/account')}>Sign in</Button>
+				<Button size="sm" variant="primary" href={loginHref('/account')}>{m.account_sign_in()}</Button>
 			{/snippet}
 		</Callout>
 	{:else if !passkeys || !sessions}
 		<Skeleton lines={8} />
 	{:else}
 		<Stack gap="var(--sp-2)">
-			<SectionHeader title="Passkeys" level={2} size="sm" count={passkeys.length || undefined} />
+			<SectionHeader title={m.account_passkeys_title()} level={2} size="sm" count={passkeys.length || undefined} />
 			{#if passkeys.length === 0}
 				<Text as="p" tone="muted" size="sm">
-					No passkey yet. Add one to sign in with this device's fingerprint or screen lock.
+					{m.account_passkeys_empty()}
 				</Text>
 			{:else}
 				<ul class="plain-list rows">
@@ -219,13 +220,13 @@
 							<div class="grow">
 								<Text weight="medium" wrap="anywhere">{key.name}</Text>
 								<Text size="sm" tone="muted">
-									added <Timestamp value={key.created} mode="relative" size="sm" tone="muted" />
+									{m.account_passkey_added_at()} <Timestamp value={key.created} mode="relative" size="sm" tone="muted" />
 								</Text>
 							</div>
-							<Button size="sm" onclick={() => openRename(key)}>Rename</Button>
+							<Button size="sm" onclick={() => openRename(key)}>{m.account_rename()}</Button>
 							<IconButton
 								icon="trash"
-								label="Remove passkey {key.name}"
+								label={m.account_passkey_remove_label({ name: key.name })}
 								variant="ghost"
 								box="sm"
 								hoverDanger
@@ -240,24 +241,29 @@
 			{/if}
 			{#if canPasskey}
 				<form class="add" onsubmit={addPasskey} novalidate>
-					<Field label="Name" for="{uid}-key" hint="Optional: this browser's name otherwise." grow>
-						<Input id="{uid}-key" bind:value={keyName} placeholder="phone" autocomplete="off" />
+					<Field
+						label={m.account_passkey_name_label()}
+						for="{uid}-key"
+						hint={m.account_passkey_name_hint()}
+						grow
+					>
+						<Input id="{uid}-key" bind:value={keyName} placeholder={m.account_passkey_name_placeholder()} autocomplete="off" />
 					</Field>
-					<Button type="submit" variant="primary" loading={keyBusy}>Add a passkey</Button>
+					<Button type="submit" variant="primary" loading={keyBusy}>{m.account_passkey_add()}</Button>
 				</form>
 				{#if keyFailure}
 					<Text as="p" tone="danger" size="sm" role="alert">{keyFailure}</Text>
 				{/if}
 			{:else}
-				<Text as="p" tone="muted" size="sm">This browser cannot create passkeys.</Text>
+				<Text as="p" tone="muted" size="sm">{m.account_passkeys_unsupported()}</Text>
 			{/if}
 		</Stack>
 
 		<Stack gap="var(--sp-2)">
-			<SectionHeader title="Password (optional)" level={2} size="sm" />
+			<SectionHeader title={m.account_password_title()} level={2} size="sm" />
 			<form class="form" onsubmit={changePassword} novalidate>
 				{#if me.password}
-					<Field label="Current password" for="{uid}-current">
+					<Field label={m.account_current_password()} for="{uid}-current">
 						<Input
 							id="{uid}-current"
 							type="password"
@@ -266,12 +272,12 @@
 						/>
 					</Field>
 				{:else}
-					<Text as="p" tone="muted" size="sm">You sign in with a passkey. You don't need a password.</Text>
+					<Text as="p" tone="muted" size="sm">{m.account_password_not_needed()}</Text>
 				{/if}
-				<Field label="New password" for="{uid}-new" hint="At least 12 characters.">
+				<Field label={m.account_new_password()} for="{uid}-new" hint={m.account_new_password_hint()}>
 					<Input id="{uid}-new" type="password" bind:value={password} autocomplete="new-password" />
 				</Field>
-				<Field label="New password again" for="{uid}-confirm">
+				<Field label={m.account_new_password_again()} for="{uid}-confirm">
 					<Input
 						id="{uid}-confirm"
 						type="password"
@@ -284,32 +290,32 @@
 				{/if}
 				<div>
 					<Button type="submit" size="sm" loading={passwordBusy}>
-						{me.password ? 'Change password' : 'Set password'}
+						{me.password ? m.account_change_password() : m.account_set_password()}
 					</Button>
 				</div>
 			</form>
 		</Stack>
 
 		<Stack gap="var(--sp-2)">
-			<SectionHeader title="Sessions" level={2} size="sm" count={sessions.length || undefined} />
+			<SectionHeader title={m.account_sessions_title()} level={2} size="sm" count={sessions.length || undefined} />
 			<Text as="p" tone="muted" size="sm">
-				Each browser you signed in from. A session ends after 30 days without use.
+				{m.account_sessions_description()}
 			</Text>
 			<ul class="plain-list rows">
 				{#each sessions as s (s.id)}
 					<li class="row">
 						<div class="grow">
 							<div class="line">
-								<Text weight="medium" wrap="anywhere">{s.label || 'Unknown browser'}</Text>
-								{#if s.current}<Badge size="xs" tone="violet">this browser</Badge>{/if}
+								<Text weight="medium" wrap="anywhere">{s.label || m.account_session_unknown_browser()}</Text>
+								{#if s.current}<Badge size="xs" tone="violet">{m.account_session_this_browser()}</Badge>{/if}
 								<Badge size="xs" tone="muted">{s.credential}</Badge>
 							</div>
 							<div class="line">
 								<Text size="sm" tone="muted">
-									signed in <Timestamp value={s.created} mode="relative" size="sm" tone="muted" />
+									{m.account_session_signed_in_at()} <Timestamp value={s.created} mode="relative" size="sm" tone="muted" />
 								</Text>
 								<Text size="sm" tone="muted">
-									last used <Timestamp value={s.last_seen} mode="relative" size="sm" tone="muted" />
+									{m.account_session_last_used_at()} <Timestamp value={s.last_seen} mode="relative" size="sm" tone="muted" />
 								</Text>
 							</div>
 						</div>
@@ -321,7 +327,7 @@
 								endOpen = true;
 							}}
 						>
-							{s.current ? 'Sign out' : 'End'}
+							{s.current ? m.account_sign_out() : m.account_session_end()}
 						</Button>
 					</li>
 				{/each}
@@ -330,10 +336,10 @@
 	{/if}
 </div>
 
-<Modal bind:open={renameOpen} title="Rename passkey" busy={renameBusy}>
+<Modal bind:open={renameOpen} title={m.account_rename_title()} busy={renameBusy}>
 	{#snippet body()}
 		<Stack gap="var(--sp-3)">
-			<Field label="Name" for="{uid}-rename">
+			<Field label={m.account_passkey_name_label()} for="{uid}-rename">
 				<Input id="{uid}-rename" bind:value={renameTo} autocomplete="off" onenter={rename} />
 			</Field>
 			{#if renameFailure}
@@ -342,27 +348,27 @@
 		</Stack>
 	{/snippet}
 	{#snippet footer()}
-		<Button onclick={() => (renameOpen = false)} disabled={renameBusy}>Cancel</Button>
-		<Button variant="primary" loading={renameBusy} onclick={rename}>Rename</Button>
+		<Button onclick={() => (renameOpen = false)} disabled={renameBusy}>{m.account_cancel()}</Button>
+		<Button variant="primary" loading={renameBusy} onclick={rename}>{m.account_rename()}</Button>
 	{/snippet}
 </Modal>
 
 <ConfirmModal
 	bind:open={removeOpen}
-	title="Remove this passkey?"
-	message={removing
-		? `You can no longer sign in with ${removing.name}, and its sessions end.`
-		: ''}
-	confirmLabel="Remove"
+	title={m.account_remove_title()}
+	message={removing ? m.account_remove_message({ name: removing.name }) : ''}
+	confirmLabel={m.account_remove()}
 	tone="danger"
 	onconfirm={removePasskey}
 />
 
 <ConfirmModal
 	bind:open={endOpen}
-	title={ending?.current ? 'Sign out of this browser?' : 'End this session?'}
-	message={ending ? `${ending.label || 'That browser'} will have to sign in again.` : ''}
-	confirmLabel={ending?.current ? 'Sign out' : 'End session'}
+	title={ending?.current ? m.account_sign_out_title() : m.account_end_session_title()}
+	message={ending
+		? m.account_end_session_message({ browser: ending.label || m.account_session_that_browser() })
+		: ''}
+	confirmLabel={ending?.current ? m.account_sign_out() : m.account_end_session()}
 	tone="danger"
 	onconfirm={endSession}
 />

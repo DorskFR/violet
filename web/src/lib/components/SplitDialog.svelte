@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { Button, IconButton, Modal, Text } from '@dorsk/tsumikit';
 	import { pageUrl } from '#lib/api';
+	import { m } from '#lib/paraglide/messages.js';
 	import { describeGroup, splitGroups, toggleCut } from '#lib/split';
 
 	let {
@@ -40,32 +41,31 @@
 			await onsplit(groups);
 			open = false;
 		} catch (e) {
-			failure = e instanceof Error ? e.message : 'The document could not be split.';
+			failure = e instanceof Error ? e.message : m.split_failed();
 		} finally {
 			busy = false;
 		}
 	}
 </script>
 
-<Modal bind:open title="Split into separate documents" size="lg" {busy}>
+<Modal bind:open title={m.split_title()} size="lg" {busy}>
 	{#snippet body()}
 		<Text as="p" tone="muted" size="sm">
-			Cut between the pages where one document ends and the next begins. The original is kept, and
-			the split can be undone from Activity.
+			{m.split_intro()}
 		</Text>
 		<ol class="strip">
 			{#each { length: pages } as _, i (i)}
 				{@const n = i + 1}
 				<li class="thumb" class:alt={(groupOf.get(n) ?? 0) % 2 === 1}>
-					<img src={pageUrl(id, n, 240, version)} alt="Page {n}" loading="lazy" />
+					<img src={pageUrl(id, n, 240, version)} alt={m.split_page_alt({ page: n })} loading="lazy" />
 					<Text size="xs" tone="muted" numeric>{n}</Text>
 				</li>
 				{#if n < pages}
 					<li class="cut" class:on={cuts.includes(n)}>
 						<IconButton
 							label={cuts.includes(n)
-								? `Remove the cut after page ${n}`
-								: `Cut after page ${n}`}
+								? m.split_remove_cut({ page: n })
+								: m.split_add_cut({ page: n })}
 							variant="ghost"
 							box="sm"
 							pressed={cuts.includes(n)}
@@ -81,9 +81,9 @@
 		</ol>
 		<Text as="p" size="sm" aria-live="polite">
 			{#if groups.length < 2}
-				No cut yet: this stays one document.
+				{m.split_no_cut()}
 			{:else}
-				{groups.length} documents: {groups.map(describeGroup).join(' · ')}
+				{m.split_summary({ count: groups.length, groups: groups.map(describeGroup).join(' · ') })}
 			{/if}
 		</Text>
 		{#if failure}
@@ -91,9 +91,9 @@
 		{/if}
 	{/snippet}
 	{#snippet footer()}
-		<Button onclick={() => (open = false)} disabled={busy}>Cancel</Button>
+		<Button onclick={() => (open = false)} disabled={busy}>{m.common_cancel()}</Button>
 		<Button variant="primary" disabled={groups.length < 2} loading={busy} onclick={confirm}>
-			Split into {Math.max(groups.length, 2)}
+			{m.split_confirm({ count: Math.max(groups.length, 2) })}
 		</Button>
 	{/snippet}
 </Modal>

@@ -78,9 +78,8 @@ impl Store {
 	}
 }
 
-fn now() -> OffsetDateTime {
-	let now = OffsetDateTime::now_utc();
-	now.replace_nanosecond(0).unwrap_or(now)
+fn whole_seconds(at: OffsetDateTime) -> OffsetDateTime {
+	at.replace_nanosecond(0).unwrap_or(at)
 }
 
 impl CredentialStore for Store {
@@ -113,7 +112,7 @@ impl CredentialStore for Store {
 			user.clone(),
 			StoredPasskey {
 				name: label.to_string(),
-				created: now(),
+				created: whole_seconds(self.server.auth.now()),
 				credential: passkey.clone(),
 			},
 		);

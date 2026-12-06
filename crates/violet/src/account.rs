@@ -253,6 +253,7 @@ async fn open(
 	blocking(server, move |server| {
 		let (token, session) = login::open_session(
 			server.auth.sessions()?,
+			server.auth.now().unix_timestamp(),
 			&user,
 			credential,
 			label,
@@ -452,7 +453,7 @@ async fn setup_finish(
 	let session = passkey_credential(enrolment.passkey.cred_id());
 	let stored = StoredPasskey {
 		name: login::free_label(&label(&headers), |_| false),
-		created: now(),
+		created: whole_seconds(server.auth.now()),
 		credential: enrolment.passkey,
 	};
 	let owner = enrolment.user;
@@ -466,9 +467,8 @@ async fn setup_finish(
 	open(&server, &headers, owner, session).await
 }
 
-fn now() -> OffsetDateTime {
-	let now = OffsetDateTime::now_utc();
-	now.replace_nanosecond(0).unwrap_or(now)
+fn whole_seconds(at: OffsetDateTime) -> OffsetDateTime {
+	at.replace_nanosecond(0).unwrap_or(at)
 }
 
 async fn passkey_start(
@@ -613,7 +613,9 @@ async fn change_password(
 		sessions.delete(&session.hash)?;
 		let csrf = Some(session.csrf.clone());
 		let signed_in = (!proved).then_some(session.signed_in);
-		let (token, _) = login::open_session(sessions, &name, credential, label, csrf, signed_in)?;
+		let now = server.auth.now().unix_timestamp();
+		let (token, _) =
+			login::open_session(sessions, now, &name, credential, label, csrf, signed_in)?;
 		Ok((entry, Some(token)))
 	})
 	.await?;
@@ -845,7 +847,7 @@ fn live_sessions(server: &Server, user: &User) -> Result<Vec<Session>> {
 	let Some(account) = users.as_deref().and_then(|users| users.get(name)) else {
 		return Ok(Vec::new());
 	};
-	let now = OffsetDateTime::now_utc().unix_timestamp();
+	let now = server.auth.now().unix_timestamp();
 	Ok(server
 		.auth
 		.sessions()?

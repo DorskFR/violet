@@ -18,6 +18,7 @@
 	import { resolve } from '$app/paths';
 	import { api, errorMessage, type MailStatus, type ProcessedMail, type Status } from '#lib/api';
 	import { documentCount } from '#lib/duplicates';
+	import { m } from '#lib/paraglide/messages.js';
 
 	const POLL_MS = 5000;
 
@@ -52,7 +53,7 @@
 			status = await api.status();
 			error = '';
 		} catch (e) {
-			error = errorMessage(e, 'The status could not be loaded.');
+			error = errorMessage(e, m.inbox_load_failed());
 		}
 		await Promise.all([mailing, checking]);
 	}
@@ -61,17 +62,22 @@
 		retrying = [...retrying, item.id];
 		try {
 			await api.reprocessMail(item.id);
-			toasts.ok(`${item.account} checks for the mail again now`);
+			toasts.ok(m.inbox_mail_retry_started({ account: item.account }));
 			await loadMail();
 		} catch (e) {
-			toasts.error(errorMessage(e, 'The mail could not be retried.'));
+			toasts.error(errorMessage(e, m.inbox_mail_retry_failed()));
 		} finally {
 			retrying = retrying.filter((id) => id !== item.id);
 		}
 	}
 
 	const mailTone = { ingested: 'ok', skipped: undefined, failed: 'danger' } as const;
-	const mailLabel = { ingested: 'filed', skipped: 'skipped', failed: 'failed' } as const;
+	const mailLabel = {
+		ingested: m.inbox_mail_filed(),
+		skipped: m.inbox_mail_skipped(),
+		failed: m.inbox_mail_failed(),
+	};
+	const mailNote = m.inbox_mail_note({ settings: '\u0000' }).split('\u0000');
 
 	$effect(() => {
 		load();
@@ -86,12 +92,10 @@
 		uploading += files.length;
 		try {
 			const { queued } = await api.upload(files);
-			toasts.ok(queued === 1 ? '1 file queued for reading' : `${queued} files queued for reading`);
+			toasts.ok(m.inbox_upload_queued({ count: queued }));
 			await load();
 		} catch (e) {
-			toasts.error(
-				`${errorMessage(e, 'The upload failed.')} Nothing was added; drop the files again to retry.`,
-			);
+			toasts.error(m.inbox_upload_failed_toast({ error: errorMessage(e, m.inbox_upload_failed()) }));
 		} finally {
 			uploading -= files.length;
 		}
@@ -100,25 +104,25 @@
 	const models = $derived(
 		status
 			? [
-					{ name: 'Vision model', role: 'reads scans and photos', up: status.model.vision },
-					{ name: 'Text model', role: 'names and files documents', up: status.model.text },
+					{ name: m.inbox_model_vision(), role: m.inbox_model_vision_role(), up: status.model.vision },
+					{ name: m.inbox_model_text(), role: m.inbox_model_text_role(), up: status.model.text },
 				]
 			: [],
 	);
 </script>
 
 <svelte:head>
-	<title>Inbox · violet</title>
+	<title>{m.inbox_page_title()}</title>
 </svelte:head>
 
 <div class="page narrow">
-	<Heading level={1} size="lg">Inbox</Heading>
+	<Heading level={1} size="lg">{m.inbox_heading()}</Heading>
 
 	<Dropzone
 		onfiles={upload}
 		multiple
-		label={uploading ? `Uploading ${uploading} ${uploading === 1 ? 'file' : 'files'}…` : 'Drop files here, or choose them'}
-		hint="Scans, PDFs, photos, office files and emails. violet reads, names and files each one."
+		label={uploading ? m.inbox_uploading({ count: uploading }) : m.inbox_drop_label()}
+		hint={m.inbox_drop_hint()}
 		disabled={uploading > 0}
 	/>
 
@@ -126,9 +130,9 @@
 		<EmptyState
 			tone="danger"
 			icon="alert-circle"
-			title="The status did not load"
-			description="{error} Check that the violet server is up, then try again."
-			actionLabel="Try again"
+			title={m.inbox_load_error_title()}
+			description={m.inbox_load_error_description({ error })}
+			actionLabel={m.inbox_try_again()}
 			onAction={load}
 		/>
 	{:else if !status}
@@ -137,20 +141,20 @@
 		</AutoGrid>
 	{:else}
 		{#if error}
-			<Callout tone="warn" title="Showing the last known status">{error}</Callout>
+			<Callout tone="warn" title={m.inbox_stale_title()}>{error}</Callout>
 		{/if}
 		<AutoGrid min="8rem">
-			<Metric label="In the inbox" value={status.inbox} size="sm" />
-			<Metric label="Waiting" value={status.jobs.pending} size="sm" />
+			<Metric label={m.inbox_metric_in_inbox()} value={status.inbox} size="sm" />
+			<Metric label={m.inbox_metric_waiting()} value={status.jobs.pending} size="sm" />
 			<Metric
-				label="Being read"
+				label={m.inbox_metric_running()}
 				value={status.jobs.running}
 				size="sm"
 				tone={status.jobs.running ? 'info' : undefined}
 			/>
-			<Metric label="Done" value={status.jobs.done} size="sm" />
+			<Metric label={m.inbox_metric_done()} value={status.jobs.done} size="sm" />
 			<Metric
-				label="Failed"
+				label={m.inbox_metric_failed()}
 				value={status.jobs.failed}
 				size="sm"
 				tone={status.jobs.failed ? 'danger' : undefined}
@@ -159,58 +163,64 @@
 		</AutoGrid>
 
 		<Stack gap="var(--sp-2)">
-			<SectionHeader title="Models" level={2} size="sm" />
+			<SectionHeader title={m.inbox_models_title()} level={2} size="sm" />
 			<ul class="plain-list rows">
-				{#each models as m (m.name)}
+				{#each models as model (model.name)}
 					<li>
 						<div class="grow">
-							<Text weight="medium">{m.name}</Text>
-							<Text tone="muted" size="sm">{m.role}</Text>
+							<Text weight="medium">{model.name}</Text>
+							<Text tone="muted" size="sm">{model.role}</Text>
 						</div>
-						<Badge tone={m.up ? 'ok' : 'danger'} icon={m.up ? 'check-circle' : 'x-circle'} size="sm">
-							{m.up ? 'reachable' : 'unreachable'}
+						<Badge
+							tone={model.up ? 'ok' : 'danger'}
+							icon={model.up ? 'check-circle' : 'x-circle'}
+							size="sm"
+						>
+							{model.up ? m.inbox_model_reachable() : m.inbox_model_unreachable()}
 						</Badge>
 					</li>
 				{/each}
 			</ul>
-			{#if models.some((m) => !m.up)}
+			{#if models.some((model) => !model.up)}
 				<Text as="p" tone="muted" size="sm">
-					Files wait in the inbox while a model is unreachable and are read once it answers again.
+					{m.inbox_models_unreachable_note()}
 				</Text>
 			{/if}
 		</Stack>
 
 		{#if duplicates && duplicates.pairs > 0}
 			<Stack gap="var(--sp-2)">
-				<SectionHeader title="Possible duplicates" level={2} size="sm" count={duplicates.pairs} />
+				<SectionHeader title={m.inbox_duplicates_title()} level={2} size="sm" count={duplicates.pairs} />
 				<ul class="plain-list rows">
 					<li>
 						<div class="grow">
 							<Text weight="medium">
-								{duplicates.pairs === 1 ? '1 pair' : `${duplicates.pairs} pairs`} of {duplicates.documents}
-								documents look like copies
+								{m.inbox_duplicates_summary({
+									count: duplicates.pairs,
+									documents: duplicates.documents,
+								})}
 							</Text>
-							<Text tone="muted" size="sm">Nothing is merged or deleted until you choose.</Text>
+							<Text tone="muted" size="sm">{m.inbox_duplicates_note()}</Text>
 						</div>
-						<Button size="sm" href={resolve('/duplicates')}>Review</Button>
+						<Button size="sm" href={resolve('/duplicates')}>{m.inbox_duplicates_review()}</Button>
 					</li>
 				</ul>
 			</Stack>
 		{/if}
 
 		<Stack gap="var(--sp-2)">
-			<SectionHeader title="Failed" level={2} size="sm" count={status.failed.length || undefined} />
+			<SectionHeader title={m.inbox_failed_title()} level={2} size="sm" count={status.failed.length || undefined} />
 			{#if status.failed.length === 0}
-				<Text as="p" tone="muted" size="sm">No file has failed. Files that cannot be read are listed here with the reason.</Text>
+				<Text as="p" tone="muted" size="sm">{m.inbox_failed_empty()}</Text>
 			{:else}
 				<ul class="plain-list rows">
 					{#each status.failed as job (job.id)}
 						<li class="job">
 							<div class="grow">
 								<Text weight="medium" wrap="anywhere">{job.payload.path ?? job.key.slice(0, 12)}</Text>
-								<Text tone="danger" size="sm" wrap="anywhere">{job.error ?? 'No reason was recorded.'}</Text>
+								<Text tone="danger" size="sm" wrap="anywhere">{job.error ?? m.inbox_failed_no_reason()}</Text>
 								<Text tone="muted" size="sm">
-									{job.attempts === 1 ? '1 attempt' : `${job.attempts} attempts`}, last
+									{m.inbox_failed_attempts({ count: job.attempts })}
 									<Timestamp value={job.updated_at} mode="relative" size="sm" tone="muted" />
 								</Text>
 							</div>
@@ -218,27 +228,27 @@
 					{/each}
 				</ul>
 				<Text as="p" tone="muted" size="sm">
-					A failed file stays in the inbox. Dropping it here again queues another attempt.
+					{m.inbox_failed_retry_note()}
 				</Text>
 			{/if}
 		</Stack>
 
 		{#if mail && mail.processed.length > 0}
 			<Stack gap="var(--sp-2)">
-				<SectionHeader title="Mail" level={2} size="sm" />
+				<SectionHeader title={m.inbox_mail_title()} level={2} size="sm" />
 				<Text as="p" tone="muted" size="sm">
-					Mailboxes are connectors: they are added and run in
-					<a href={resolve('/settings')}>Settings</a>. These are the mails they took last.
+					{mailNote[0]}<a href={resolve('/settings')}>{m.inbox_mail_note_settings_link()}</a
+					>{mailNote[1]}
 				</Text>
 				{#if mail.processed.length > 0}
-					<SectionHeader title="Recent mails" level={3} size="sm" count={mail.processed.length} />
+					<SectionHeader title={m.inbox_recent_mails_title()} level={3} size="sm" count={mail.processed.length} />
 					<ul class="plain-list rows">
 						{#each mail.processed as item (item.id)}
 							<li>
 								<div class="grow">
-									<Text weight="medium" wrap="anywhere">{item.subject || 'No subject'}</Text>
+									<Text weight="medium" wrap="anywhere">{item.subject || m.inbox_mail_no_subject()}</Text>
 									<Text tone="muted" size="sm" wrap="anywhere">
-										{item.sender ?? 'Unknown sender'} · {item.account}/{item.folder} ·
+										{item.sender ?? m.inbox_mail_unknown_sender()} · {item.account}/{item.folder} ·
 										<Timestamp value={item.processed_at} mode="relative" size="sm" tone="muted" />
 									</Text>
 									{#if item.error}
@@ -249,12 +259,12 @@
 								</div>
 								<Badge tone={mailTone[item.status]} size="sm">
 									{item.status === 'ingested' && item.files !== 1
-										? `${item.files} files`
+										? m.inbox_mail_files({ count: item.files })
 										: mailLabel[item.status]}
 								</Badge>
 								{#if item.status !== 'ingested'}
 									<Button size="sm" loading={retrying.includes(item.id)} onclick={() => retry(item)}>
-										Retry
+										{m.inbox_mail_retry()}
 									</Button>
 								{/if}
 							</li>

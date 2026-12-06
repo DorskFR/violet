@@ -7,7 +7,6 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
-use time::OffsetDateTime;
 use tower::ServiceExt;
 use violet::auth::{Role, Scope, User};
 use violet::connectors::{
@@ -164,16 +163,18 @@ fn sam() -> User {
 }
 
 fn open(harness: &Harness, kinds: Kinds) -> Arc<Connectors> {
-	Connectors::open(kinds, &harness.app.library.connectors_path()).unwrap()
+	Connectors::open(
+		kinds,
+		&harness.app.library.connectors_path(),
+		harness.app.clock(),
+	)
+	.unwrap()
 }
 
 /// The connectors of the library, with sam's `pay` added unless it is kept already.
 async fn setup(harness: &Harness, site: &Arc<Site>, schedule: &str) -> Arc<Connectors> {
 	let connectors = open(harness, site.kinds());
-	if connectors
-		.next_run("pay", OffsetDateTime::now_utc())
-		.is_err()
-	{
+	if connectors.next_run("pay", harness.app.now()).is_err() {
 		let input = serde_json::from_value(pay(schedule)).unwrap();
 		connectors::create(&harness.app, &connectors, input, &sam())
 			.await
@@ -223,7 +224,7 @@ async fn a_code_login_from_the_settings_lets_runs_file_documents_once_with_their
 	site.add("2026-10", "October payslip", &october);
 	let connectors = setup(&harness, &site, "monthly 26 09:00").await;
 	assert!(harness.app.set_connectors(connectors.clone()).is_ok());
-	let now = OffsetDateTime::now_utc();
+	let now = harness.app.now();
 	assert_eq!(view(&harness)["connectors"][0]["auth"], "needs_login");
 	assert_eq!(connectors.next_run("pay", now).unwrap(), None);
 
@@ -325,7 +326,7 @@ async fn a_code_login_from_the_settings_lets_runs_file_documents_once_with_their
 		&text_pdf(&["Payslip November 2026"]),
 	);
 	site.broken.lock().unwrap().insert("2026-11".into());
-	let before = OffsetDateTime::now_utc();
+	let before = harness.app.now();
 	let partial = connectors::run(&harness.app, &connectors, "pay")
 		.await
 		.unwrap();
@@ -428,7 +429,7 @@ async fn a_run_missed_while_down_runs_once_after_the_start_and_a_kept_one_does_n
 	);
 	let connectors = setup(&harness, &site, "monthly 26 09:00").await;
 	trust(&harness);
-	let now = OffsetDateTime::now_utc();
+	let now = harness.app.now();
 	let long_ago = now - time::Duration::days(40);
 	store(&harness)
 		.finish_run("pay", long_ago.unix_timestamp(), None, None)
@@ -844,7 +845,7 @@ async fn connectors_are_added_edited_and_removed_from_the_api() {
 	);
 	assert!(store(&harness).state("pay").unwrap().is_some());
 	let next = connectors
-		.next_run("pay", OffsetDateTime::now_utc())
+		.next_run("pay", harness.app.now())
 		.unwrap()
 		.unwrap();
 	assert_eq!(
@@ -1008,8 +1009,12 @@ fn connectors_of(api: &Api, site: &Arc<Site>, users: &[&str]) -> Vec<Arc<Connect
 		.iter()
 		.map(|user| {
 			let library = api.library(user);
-			let connectors =
-				Connectors::open(site.kinds(), &library.library.connectors_path()).unwrap();
+			let connectors = Connectors::open(
+				site.kinds(),
+				&library.library.connectors_path(),
+				library.clock(),
+			)
+			.unwrap();
 			assert!(library.set_connectors(connectors.clone()).is_ok());
 			connectors
 		})

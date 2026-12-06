@@ -7,10 +7,11 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use lopdf::{Dictionary, Document, Object, Stream, dictionary};
 use serde_json::{Value, json};
+use time::OffsetDateTime;
 use violet::auth::IMPLICIT_USER;
 use violet::pipeline::{self, Outcome};
 use violet::{App, Models, Server};
-use violet_core::{Action, Entry, Sidecar};
+use violet_core::{Action, Entry, FakeClock, Sidecar};
 use violet_model::ModelConfig;
 
 type Handler = dyn Fn(&Value) -> (u16, String) + Send + Sync;
@@ -258,14 +259,22 @@ pub struct Harness {
 	pub dir: tempfile::TempDir,
 	pub server: Arc<Server>,
 	pub app: Arc<App>,
+	pub clock: Arc<FakeClock>,
 }
 
 impl Harness {
 	pub fn new(models: Models) -> Self {
 		let dir = tempfile::tempdir().unwrap();
-		let server = Server::open(dir.path().join("root"), models).unwrap();
+		let clock = Arc::new(FakeClock::new(OffsetDateTime::now_utc()));
+		let server =
+			Server::open_with_clock(dir.path().join("root"), models, clock.clone()).unwrap();
 		let app = server.tenant(IMPLICIT_USER).unwrap();
-		Self { dir, server, app }
+		Self {
+			dir,
+			server,
+			app,
+			clock,
+		}
 	}
 
 	pub fn root(&self) -> PathBuf {
@@ -281,7 +290,7 @@ impl Harness {
 	pub fn reopen(&mut self, models: Models) -> Arc<App> {
 		let user = self.app.user.clone().unwrap();
 		self.server = Server::open_read_only(self.root(), Models::default()).unwrap();
-		self.server = Server::open(self.root(), models).unwrap();
+		self.server = Server::open_with_clock(self.root(), models, self.clock.clone()).unwrap();
 		self.app = self.server.tenant(&user).unwrap();
 		self.app.clone()
 	}

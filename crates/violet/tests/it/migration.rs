@@ -121,7 +121,13 @@ fn api(legacy: Legacy, migrate_to: Option<&str>) -> (Api, Legacy) {
 	let app = server.tenant("alex").unwrap();
 	let router = violet::http::router(server.clone());
 	let dir = tempfile::tempdir().unwrap();
-	let harness = Harness { dir, server, app };
+	let clock = Arc::new(violet_core::FakeClock::new(time::OffsetDateTime::now_utc()));
+	let harness = Harness {
+		dir,
+		server,
+		app,
+		clock,
+	};
 	(Api { harness, router }, legacy)
 }
 
@@ -179,6 +185,7 @@ async fn the_library_of_an_earlier_violet_becomes_the_library_of_its_admin() {
 		let connectors = Connectors::open(
 			violet::connectors::kinds::builtin(),
 			&library.library.connectors_path(),
+			library.clock(),
 		)
 		.unwrap();
 		assert!(library.set_connectors(connectors).is_ok());

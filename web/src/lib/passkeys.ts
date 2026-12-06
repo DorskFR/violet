@@ -1,4 +1,5 @@
 import { autofillSupported, createPasskey, getPasskey } from '@dorsk/kagi';
+import { m } from '#lib/paraglide/messages.js';
 import { api, type Me, type Passkey } from './api';
 
 /** Creates the first account, the admin, with a passkey of this device and the setup token. */
@@ -11,7 +12,7 @@ export async function signUp(name: string, token: string): Promise<Me> {
 export async function signInWithPasskey(name?: string): Promise<Me> {
 	const { ceremony, options } = await api.passkeyLoginStart(name);
 	const credential = await getPasskey(options);
-	if (!credential) throw new Error('No passkey was chosen.');
+	if (!credential) throw new Error(m.passkeys_none_chosen());
 	return api.passkeyLoginFinish(ceremony, credential);
 }
 

@@ -11,7 +11,6 @@ use std::path::Path;
 use std::sync::Arc;
 
 use serde::Serialize;
-use time::OffsetDateTime;
 use uuid::Uuid;
 use violet_core::{MailHint, MailRecord, MailSource, MailStatus, ProcessedMail, hash};
 
@@ -81,8 +80,7 @@ pub async fn sync(app: &Arc<App>, mailbox: &Mailbox, still: Still<'_>) -> anyhow
 	Ok(report)
 }
 
-fn criteria(rule: &Rule) -> Criteria {
-	let today = OffsetDateTime::now_utc().date();
+fn criteria(rule: &Rule, today: time::Date) -> Criteria {
 	Criteria {
 		since: today.checked_sub(time::Duration::days(i64::from(rule.max_age_days))),
 		from: rule.from.clone(),
@@ -110,7 +108,7 @@ async fn sync_rule(
 	report: &mut Report,
 ) -> anyhow::Result<()> {
 	let uidvalidity = session.select(&rule.folder).await?;
-	let uids = session.search(&criteria(rule)).await?;
+	let uids = session.search(&criteria(rule, app.now().date())).await?;
 	if uids.is_empty() {
 		return Ok(());
 	}

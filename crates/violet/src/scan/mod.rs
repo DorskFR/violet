@@ -7,12 +7,13 @@ pub mod sane;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 use tokio::sync::Semaphore;
 use uuid::Uuid;
-use violet_core::{hash, naming};
+use violet_core::{Clock, hash, naming};
 use violet_pdf::{Pixels, Raster, ScannedPage};
 
 use crate::app::blocking;
@@ -663,7 +664,7 @@ struct Page {
 
 struct Session {
 	owner: Option<String>,
-	touched: Instant,
+	touched: OffsetDateTime,
 	pages: Vec<Page>,
 	busy: bool,
 }
@@ -698,15 +699,10 @@ pub struct SessionView {
 /// Held in memory only, dropped once idle for `idle`.
 pub struct Scans {
 	sessions: Mutex<HashMap<Uuid, Session>>,
-	devices: Mutex<HashMap<Host, (Instant, Vec<String>)>>,
+	devices: Mutex<HashMap<Host, (OffsetDateTime, Vec<String>)>>,
 	running: Semaphore,
 	idle: Duration,
-}
-
-impl Default for Scans {
-	fn default() -> Self {
-		Self::new(SESSION_IDLE)
-	}
+	clock: Arc<dyn Clock>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -739,24 +735,25 @@ fn missing() -> Error {
 }
 
 impl Scans {
-	pub fn new(idle: Duration) -> Self {
+	pub fn new(idle: Duration, clock: Arc<dyn Clock>) -> Self {
 		Self {
 			sessions: Mutex::default(),
 			devices: Mutex::default(),
 			running: Semaphore::new(CONCURRENT_SCANS),
 			idle,
+			clock,
 		}
 	}
 
 	fn remember(&self, host: &Host, devices: &[sane::Device]) {
 		let names = devices.iter().map(|device| device.name.clone()).collect();
-		lock(&self.devices).insert(host.clone(), (Instant::now(), names));
+		lock(&self.devices).insert(host.clone(), (self.clock.now(), names));
 	}
 
 	fn known(&self, host: &Host, device: &str) -> Option<bool> {
 		lock(&self.devices)
 			.get(host)
-			.filter(|(at, _)| at.elapsed() < DEVICES_FRESH)
+			.filter(|(at, _)| self.clock.now() - *at < DEVICES_FRESH)
 			.map(|(_, names)| names.iter().any(|name| name == device))
 			.filter(|known| *known)
 	}
@@ -768,7 +765,8 @@ impl Scans {
 	pub fn sweep(&self) -> usize {
 		let mut sessions = lock(&self.sessions);
 		let before = sessions.len();
-		sessions.retain(|_, session| session.busy || session.touched.elapsed() < self.idle);
+		let now = self.clock.now();
+		sessions.retain(|_, session| session.busy || now - session.touched < self.idle);
 		before - sessions.len()
 	}
 
@@ -788,7 +786,7 @@ impl Scans {
 			.get_mut(&id)
 			.filter(|session| session.owner == user.name)
 			.ok_or_else(missing)?;
-		session.touched = Instant::now();
+		session.touched = self.clock.now();
 		work(session)
 	}
 
@@ -812,7 +810,7 @@ impl Scans {
 		let id = Uuid::new_v4();
 		let session = Session {
 			owner: user.name.clone(),
-			touched: Instant::now(),
+			touched: self.clock.now(),
 			pages: Vec::new(),
 			busy: false,
 		};
@@ -884,7 +882,7 @@ impl Scans {
 			));
 		}
 		session.pages.push(page);
-		session.touched = Instant::now();
+		session.touched = self.clock.now();
 		Ok(view(id, session))
 	}
 
@@ -923,7 +921,7 @@ impl Drop for Busy<'_> {
 	fn drop(&mut self) {
 		if let Some(session) = lock(&self.scans.sessions).get_mut(&self.id) {
 			session.busy = false;
-			session.touched = Instant::now();
+			session.touched = self.scans.clock.now();
 		}
 	}
 }
@@ -968,11 +966,9 @@ pub struct Finished {
 	pub pages: usize,
 }
 
-fn file_name() -> String {
+fn file_name(now: OffsetDateTime) -> String {
 	let format = time::macros::format_description!("[year]-[month]-[day] [hour][minute][second]");
-	let now = time::OffsetDateTime::now_utc()
-		.format(&format)
-		.unwrap_or_default();
+	let now = now.format(&format).unwrap_or_default();
 	naming::sanitize(&format!("Scan {now}.pdf"))
 }
 
@@ -986,7 +982,9 @@ fn deliver(app: &App, user: &User, pdf: &[u8]) -> Result<PathBuf> {
 		if let Some(uploader) = &user.name {
 			app.index().set_uploader(&hash::sha256(pdf), uploader)?;
 		}
-		Ok(app.library.into_inbox(&temp, Path::new(&file_name()))?)
+		Ok(app
+			.library
+			.into_inbox(&temp, Path::new(&file_name(app.now())))?)
 	})();
 	if written.is_err() {
 		let _ = std::fs::remove_file(&temp);

@@ -4,20 +4,24 @@
 		AppShell,
 		Button,
 		Callout,
+		Icon,
 		IconButton,
 		Link,
+		Menu,
 		NavBar,
-		Text,
 		ThemePicker,
 		Toaster,
 		theme,
 		toasts,
 	} from '@dorsk/tsumikit';
+	import { Hmm } from '@dorsk/hmm';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { api, errorMessage, onUnauthorized } from '#lib/api';
 	import { hasSession, loginHref, mustSetUp, needsPasskey, signInEntry } from '#lib/auth';
+	import { loadMeta, meta, UI_VERSION } from '#lib/meta.svelte.ts';
+	import { m } from '#lib/paraglide/messages.js';
 	import { addPasskey } from '#lib/passkeys';
 	import { loadLogin, session, signedInAs } from '#lib/session.svelte.ts';
 	import { passkeyError, passkeysSupported } from '@dorsk/kagi';
@@ -36,6 +40,7 @@
 
 	if (location.pathname !== '/login') api.me().then(signedInAs, () => {});
 	loadLogin();
+	loadMeta();
 
 	let signingOut = $state(false);
 	let adding = $state(false);
@@ -46,9 +51,9 @@
 		try {
 			const passkey = await addPasskey();
 			signedInAs(await api.me());
-			toasts.ok(`Passkey added: next time, sign in with ${passkey.name}.`);
+			toasts.ok(m.layout_passkey_added({ name: passkey.name }));
 		} catch (e) {
-			toasts.error(passkeyError(e, 'The passkey could not be added.'));
+			toasts.error(passkeyError(e, m.layout_passkey_add_failed()));
 		} finally {
 			adding = false;
 		}
@@ -66,7 +71,7 @@
 			signedInAs(null);
 			await goto(resolve('/login'));
 		} catch (e) {
-			toasts.error(errorMessage(e, 'Signing out failed.'));
+			toasts.error(errorMessage(e, m.layout_sign_out_failed()));
 		} finally {
 			signingOut = false;
 		}
@@ -87,19 +92,19 @@
 	const base = $derived([
 		{
 			href: resolve('/'),
-			label: 'Search',
+			label: m.layout_nav_search(),
 			icon: 'search' as const,
 			current: path === '/' || path.startsWith('/documents'),
 		},
 		{
 			href: resolve('/activity'),
-			label: 'Activity',
+			label: m.layout_nav_activity(),
 			icon: 'clock' as const,
 			current: path.startsWith('/activity'),
 		},
 		{
 			href: resolve('/status'),
-			label: 'Inbox',
+			label: m.layout_nav_inbox(),
 			icon: 'upload' as const,
 			current: path.startsWith('/status'),
 		},
@@ -110,19 +115,49 @@
 					...base,
 					{
 						href: resolve('/scan'),
-						label: 'Scan',
+						label: m.layout_nav_scan(),
 						icon: 'image' as const,
 						current: path.startsWith('/scan'),
 					},
 					{
 						href: resolve('/settings'),
-						label: 'Settings',
+						label: m.layout_nav_settings(),
 						icon: 'settings' as const,
 						current: path.startsWith('/settings'),
 					},
 				]
 			: base,
 	);
+	const versions = $derived(m.layout_versions({ ui: UI_VERSION, server: meta.server || '?' }));
+	const userItems = $derived([
+		...(hasSession(me)
+			? [
+					{
+						id: 'account',
+						label: m.layout_account(),
+						icon: 'user' as const,
+						onselect: () => goto(resolve('/account')),
+					},
+				]
+			: []),
+		{ id: 'versions', label: versions, icon: 'info' as const, disabled: true },
+		...(hasSession(me)
+			? [
+					{
+						id: 'sign-out',
+						label: m.layout_sign_out(),
+						icon: 'log-out' as const,
+						onselect: signOut,
+					},
+				]
+			: []),
+	]);
+	const feedbackContext = () => ({
+		app: 'violet',
+		appVersion: UI_VERSION,
+		serverVersion: meta.server,
+		route: page.route.id,
+	});
 </script>
 
 <svelte:head>
@@ -132,26 +167,19 @@
 <AppShell sidebarWidth="0px">
 	{#snippet header()}
 		<div class="bar">
-			<Link href={resolve('/')} tone="inherit" underline="none" class="brand">violet</Link>
+			<Link href={resolve('/')} tone="inherit" underline="none" class="brand">
+				<span class="brand-mark">
+					<img class="logo" src="/favicon.svg" alt="" width="24" height="24" />violet
+				</span>
+			</Link>
 			{#if !onLogin}
-				<NavBar {items} label="Main" orientation="inline" labels="full" />
+				<div class="nav">
+					<NavBar {items} label={m.layout_nav_main()} orientation="inline" labels="full" />
+				</div>
 			{/if}
 			<div class="end">
-				{#if me?.name && hasSession(me)}
-					<span class="wide">
-						<Link href={resolve('/account')} tone="muted" underline="hover" title="Your account">
-							{me.name}
-						</Link>
-						<Button size="sm" variant="ghost" loading={signingOut} onclick={signOut}>Sign out</Button>
-					</span>
-					<IconButton
-						class="compact"
-						icon="user"
-						label="Account of {me.name}"
-						variant={needsPasskey(me) ? 'primary' : 'default'}
-						href={resolve('/account')}
-					/>
-				{:else if entry}
+				<ThemePicker auto variant="ghost" placement="bottom-end" />
+				{#if entry && !(me?.name && hasSession(me))}
 					<span class="wide">
 						<Button size="sm" href={loginHref(page.url.pathname + page.url.search)}>
 							{entry}
@@ -165,22 +193,32 @@
 						href={loginHref(page.url.pathname + page.url.search)}
 					/>
 				{:else if me?.name}
-					<Text size="sm" tone="muted" title="Signed in as {me.name}">{me.name}</Text>
+					<Menu
+						label={m.layout_account_of({ name: me.name })}
+						items={userItems}
+						placement="bottom-end"
+						variant={needsPasskey(me) ? 'primary' : 'ghost'}
+						disabled={signingOut}
+					>
+						{#snippet trigger()}
+							<span class="who">{me.name}</span>
+							<span class="who-icon"><Icon name="user" /></span>
+						{/snippet}
+					</Menu>
 				{/if}
-				<ThemePicker auto variant="ghost" placement="bottom-end" />
 			</div>
 		</div>
 	{/snippet}
 	<div class="content">
 		{#if offerPasskey}
 			<div class="offer">
-				<Callout tone="info" icon="key-round" title="Add a passkey">
-					Sign in with your fingerprint or screen lock instead of a password.
+				<Callout tone="info" icon="key-round" title={m.layout_offer_title()}>
+					{m.layout_offer_body()}
 					{#snippet actions()}
 						<Button size="sm" variant="primary" loading={adding} onclick={addHere}>
-							Add a passkey
+							{m.layout_offer_add()}
 						</Button>
-						<Button size="sm" variant="ghost" disabled={adding} onclick={notNow}>Not now</Button>
+						<Button size="sm" variant="ghost" disabled={adding} onclick={notNow}>{m.layout_offer_later()}</Button>
 					{/snippet}
 				</Callout>
 			</div>
@@ -189,6 +227,7 @@
 	</div>
 </AppShell>
 <Toaster />
+<Hmm projectKey="violet" endpoint={meta.feedbackUrl} context={feedbackContext} />
 
 <style>
 	.bar {
@@ -201,9 +240,33 @@
 		margin-inline: auto;
 	}
 	.bar :global(.brand) {
+		flex-shrink: 0;
 		font-weight: 650;
-		font-size: var(--fs-md);
+		font-size: var(--fs-lg);
 		letter-spacing: 0.01em;
+	}
+	.brand-mark {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--sp-2);
+		white-space: nowrap;
+	}
+	.logo {
+		display: block;
+		inline-size: 1.5rem;
+		block-size: 1.5rem;
+	}
+	.nav {
+		min-inline-size: 0;
+	}
+	.who {
+		max-inline-size: 10rem;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.who-icon {
+		display: none;
 	}
 	.end {
 		display: flex;
@@ -220,10 +283,12 @@
 		display: none;
 	}
 	@media (max-width: 48rem) {
-		.wide {
+		.wide,
+		.who {
 			display: none;
 		}
-		.end :global(.compact) {
+		.end :global(.compact),
+		.who-icon {
 			display: inline-flex;
 		}
 		.bar :global(.navbar-link) {
