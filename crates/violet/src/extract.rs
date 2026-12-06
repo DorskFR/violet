@@ -348,6 +348,7 @@ fn numbered(archive: &Archive<'_>, prefix: &str) -> Vec<String> {
 	let mut names: Vec<(u32, String)> = archive
 		.file_names()
 		.filter_map(|name| {
+			let name = name.ok()?;
 			let number = name.strip_prefix(prefix)?.strip_suffix(".xml")?;
 			Some((number.parse().ok()?, name.to_string()))
 		})
