@@ -1,7 +1,7 @@
 {
 	"name": "violet-web",
 	"private": true,
-	"version": "0.15.2",
+	"version": "0.15.3",
 	"license": "MIT",
 	"type": "module",
 	"imports": {
@@ -24,7 +24,7 @@
 	},
 	"dependencies": {
 		"@dorsk/hmm": "^0.11.1",
-		"@dorsk/kagi": "github:DorskFR/kagi#v0.2.1",
+		"@dorsk/kagi": "github:DorskFR/kagi#v0.4.0",
 		"@dorsk/tsumikit": "^0.101.0"
 	},
 	"devDependencies": {

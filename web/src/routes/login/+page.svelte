@@ -15,7 +15,7 @@
 	import { page } from '$app/state';
 	import { type AuthState, api, errorMessage, type Me } from '#lib/api';
 	import { hasSession, safeNext, signInError } from '#lib/auth';
-	import { signInWithAutofill, signInWithPasskey, signUp } from '#lib/passkeys';
+	import { offerAutofill, signInWithPasskey, signUp } from '#lib/passkeys';
 	import { m } from '#lib/paraglide/messages.js';
 	import { loginIs, signedInAs } from '#lib/session.svelte.ts';
 	import { passkeyError, passkeysSupported } from '@dorsk/kagi';
@@ -31,7 +31,6 @@
 	let busy = $state(false);
 	let failure = $state('');
 	let round = $state(0);
-	let autofill: AbortController | null = null;
 
 	const next = $derived(safeNext(page.url.searchParams.get('next')));
 	const canPasskey = passkeysSupported();
@@ -62,18 +61,10 @@
 	$effect(() => {
 		if (!auth || auth.mode === 'off' || auth.setup || hasSession(auth.user) || !canPasskey) return;
 		void round;
-		const controller = new AbortController();
-		autofill = controller;
-		signInWithAutofill(controller.signal)
-			.then((me) => (me ? signedIn(me) : undefined))
-			.catch((e) => {
-				if (!controller.signal.aborted) failure = explain(e, m.login_failed());
-			});
-		return () => controller.abort();
+		return offerAutofill(signedIn, (e) => (failure = explain(e, m.login_failed())));
 	});
 
 	async function attempt(run: () => Promise<Me>, fallback: string) {
-		autofill?.abort();
 		busy = true;
 		failure = '';
 		try {
