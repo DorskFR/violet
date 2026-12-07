@@ -1,4 +1,4 @@
-import { autofillSupported, createPasskey, getPasskey } from '@dorsk/kagi';
+import { createPasskey, getPasskey, startAutofill } from '@dorsk/kagi';
 import { m } from '#lib/paraglide/messages.js';
 import { api, type Me, type Passkey } from './api';
 
@@ -18,14 +18,19 @@ export async function signInWithPasskey(name?: string): Promise<Me> {
 
 /**
  * Offers the passkeys of this device in the name field's autofill until one is picked, then
- * signs in with it. Answers null when the browser has no autofill or `signal` stops it.
+ * signs in with it. Returns the function that stops it; a button prompt takes over by itself.
  */
-export async function signInWithAutofill(signal: AbortSignal): Promise<Me | null> {
-	if (!(await autofillSupported())) return null;
-	const { ceremony, options } = await api.passkeyAutofillStart();
-	if (signal.aborted) return null;
-	const credential = await getPasskey(options, { signal });
-	return credential ? api.passkeyLoginFinish(ceremony, credential) : null;
+export function offerAutofill(
+	signedIn: (me: Me) => void | Promise<void>,
+	failed: (e: unknown) => void,
+): () => void {
+	return startAutofill(
+		() => api.passkeyAutofillStart(),
+		async ({ ceremony }, credential) => {
+			await signedIn(await api.passkeyLoginFinish(ceremony, credential));
+		},
+		failed,
+	);
 }
 
 /** Adds a passkey of this device to the signed-in account; unnamed, it is named after the browser. */

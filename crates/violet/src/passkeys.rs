@@ -174,7 +174,7 @@ pub fn refused(error: kagi::Error) -> Error {
 		kagi::Error::Rejected { name: Some(_) } | kagi::Error::Cloned { .. } => {
 			Error::Unauthorized(WRONG_PASSKEY.into())
 		}
-		kagi::Error::StepUp => Error::Forbidden(
+		kagi::Error::StepUp(_) => Error::Forbidden(
 			"sign in again before adding a passkey: it is more than 10 minutes since you did"
 				.into(),
 		),
