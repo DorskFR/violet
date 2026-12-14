@@ -23,7 +23,7 @@
 		"i18n": "paraglide-js compile --project ./project.inlang --outdir ./src/lib/paraglide --strategy baseLocale"
 	},
 	"dependencies": {
-		"@dorsk/hmm": "^0.11.1",
+		"@dorsk/hmm": "^0.12.0",
 		"@dorsk/kagi": "github:DorskFR/kagi#v0.4.0",
 		"@dorsk/tsumikit": "^0.101.0"
 	},
