@@ -16,7 +16,8 @@ use super::Mailbox;
 use super::config::Security;
 
 const MAX_LINE: u64 = 1024 * 1024;
-const MAX_LITERAL: usize = 200 * 1024 * 1024;
+/// Room for the largest mail the sync takes plus the FETCH line and other items around it.
+const MAX_RESPONSE: usize = super::MAX_MAIL_BYTES as usize + 8 * 1024 * 1024;
 const READ_TIMEOUT: Duration = Duration::from_secs(120);
 const UIDS_PER_COMMAND: usize = 200;
 
@@ -65,8 +66,12 @@ pub enum Response {
 	Continue,
 }
 
-/// Reads the bytes of one response: its lines, and every literal they announce.
-pub async fn read_response<R: AsyncBufReadExt + Unpin>(reader: &mut R) -> anyhow::Result<Vec<u8>> {
+/// Reads the bytes of one response: its lines, and every literal they announce, failing once
+/// they add up to more than `limit` bytes.
+pub async fn read_response<R: AsyncBufReadExt + Unpin>(
+	reader: &mut R,
+	limit: usize,
+) -> anyhow::Result<Vec<u8>> {
 	let mut out = Vec::new();
 	loop {
 		let mut line = Vec::new();
@@ -83,17 +88,24 @@ pub async fn read_response<R: AsyncBufReadExt + Unpin>(reader: &mut R) -> anyhow
 			bail!("the server sent a line longer than {MAX_LINE} bytes");
 		}
 		out.extend_from_slice(&line);
+		if out.len() > limit {
+			bail!("the server sent a response larger than {limit} bytes");
+		}
 		let Some(length) = literal_length(&line) else {
 			return Ok(out);
 		};
-		if length > MAX_LITERAL {
-			bail!("the server sent a literal of {length} bytes");
+		if length > limit - out.len() {
+			bail!("the server sent a response larger than {limit} bytes");
 		}
-		let start = out.len();
-		out.resize(start + length, 0);
-		tokio::time::timeout(READ_TIMEOUT, reader.read_exact(&mut out[start..]))
-			.await
-			.context("the server stopped answering")??;
+		let read = tokio::time::timeout(
+			READ_TIMEOUT,
+			(&mut *reader).take(length as u64).read_to_end(&mut out),
+		)
+		.await
+		.context("the server stopped answering")??;
+		if read < length {
+			bail!("the server closed the connection");
+		}
 	}
 }
 
@@ -458,7 +470,7 @@ impl Session {
 			next_tag: 1,
 			capabilities: HashSet::new(),
 		};
-		match parse_response(&read_response(&mut session.io).await?)? {
+		match parse_response(&read_response(&mut session.io, MAX_RESPONSE).await?)? {
 			Response::Status {
 				tag: None,
 				status,
@@ -747,7 +759,7 @@ impl Session {
 					buffer.extend_from_slice(format!("{{{}}}\r\n", bytes.len()).as_bytes());
 					self.write(&buffer).await?;
 					loop {
-						match parse_response(&read_response(&mut self.io).await?)? {
+						match parse_response(&read_response(&mut self.io, MAX_RESPONSE).await?)? {
 							Response::Continue => break,
 							Response::Status {
 								tag: Some(answered),
@@ -780,7 +792,7 @@ impl Session {
 	/// Reads responses up to the tagged one for `tag`, passing each untagged one to `seen`.
 	async fn finish(&mut self, tag: &str, mut seen: impl FnMut(&Response)) -> anyhow::Result<()> {
 		loop {
-			let response = parse_response(&read_response(&mut self.io).await?)?;
+			let response = parse_response(&read_response(&mut self.io, MAX_RESPONSE).await?)?;
 			match &response {
 				Response::Status {
 					tag: Some(answered),
@@ -903,11 +915,28 @@ mod tests {
 	async fn responses_are_read_through_their_literals() {
 		let wire: &[u8] = b"* 1 FETCH (BODY[] {8}\r\nv1 OK\r\n)\r\nv1 OK done\r\n";
 		let mut reader = BufReader::new(wire);
-		let first = read_response(&mut reader).await.unwrap();
+		let first = read_response(&mut reader, 64).await.unwrap();
 		assert_eq!(first, b"* 1 FETCH (BODY[] {8}\r\nv1 OK\r\n)\r\n");
-		let second = read_response(&mut reader).await.unwrap();
+		let second = read_response(&mut reader, 64).await.unwrap();
 		assert_eq!(second, b"v1 OK done\r\n");
-		assert!(read_response(&mut reader).await.is_err());
+		assert!(read_response(&mut reader, 64).await.is_err());
+	}
+
+	#[tokio::test]
+	async fn responses_stop_at_their_limit() {
+		let wire: &[u8] = b"* 1 FETCH (BODY[] {8}\r\n12345678 BODY[] {8}\r\n12345678)\r\n";
+		let mut reader = BufReader::new(wire);
+		assert!(read_response(&mut reader, wire.len()).await.is_ok());
+		for limit in [24, 40, wire.len() - 1] {
+			let mut reader = BufReader::new(wire);
+			let error = read_response(&mut reader, limit).await.unwrap_err();
+			assert!(
+				error.to_string().contains("larger than"),
+				"{limit}: {error}"
+			);
+		}
+		let mut reader = BufReader::new(&b"* 1 FETCH (BODY[] {8}\r\n123"[..]);
+		assert!(read_response(&mut reader, 64).await.is_err());
 	}
 
 	#[test]

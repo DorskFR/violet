@@ -21,7 +21,7 @@ use crate::app::blocking;
 use crate::{App, Error, Result};
 
 pub const RETIRED_CONFIG_ENV: &str = "VIOLET_MAIL_CONFIG";
-const MAX_MAIL_BYTES: u64 = 100 * 1024 * 1024;
+pub(super) const MAX_MAIL_BYTES: u64 = 100 * 1024 * 1024;
 const PROCESSED_SHOWN: usize = 50;
 const CHANGED: &str = "the mailbox was changed meanwhile";
 
