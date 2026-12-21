@@ -1,6 +1,7 @@
 //! Text out of files that are stored as they are: office documents (zip + XML), emails,
 //! RTF, HTML and plain text (txt, md, csv, tsv, vCard, iCalendar, JSON).
 
+use std::borrow::Cow;
 use std::io::{Cursor, Read};
 
 use quick_xml::Reader;
@@ -11,7 +12,13 @@ use zip::ZipArchive;
 use crate::{Error, Result};
 
 const MAX_ENTRY_BYTES: u64 = 64 * 1024 * 1024;
+/// Decompressed bytes read from one office file, all entries together.
+const MAX_ARCHIVE_BYTES: u64 = 128 * 1024 * 1024;
+/// Slides or sheets read from one office file.
+const MAX_PARTS: usize = 1000;
 const MAX_TEXT_CHARS: usize = 1_000_000;
+/// Text collected before [`tidy`] cuts it; holds [`MAX_TEXT_CHARS`] of any script.
+const MAX_RAW_TEXT_BYTES: usize = 4 * MAX_TEXT_CHARS;
 const MAX_MIME_DEPTH: usize = 4;
 const SNIFFED_BYTES: usize = 4096;
 const MAIL_HEADERS: [&str; 8] = [
@@ -99,37 +106,40 @@ pub fn sniff(bytes: &[u8]) -> Option<&'static str> {
 
 /// The text of a docx, xlsx, pptx, odt, ods or odp file.
 pub fn office(ext: &str, bytes: &[u8]) -> Result<Extracted> {
-	let mut archive = ZipArchive::new(Cursor::new(bytes))
-		.map_err(|error| Error::Invalid(format!("not a readable {ext} file: {error}")))?;
-	let text = match ext {
-		"docx" => {
-			let xml = required(&mut archive, "word/document.xml")?;
-			xml_text(&xml, &WORD)
-		}
+	let mut zip = Zip {
+		archive: ZipArchive::new(Cursor::new(bytes))
+			.map_err(|error| Error::Invalid(format!("not a readable {ext} file: {error}")))?,
+		budget: MAX_ARCHIVE_BYTES,
+	};
+	let mut text = Text::default();
+	match ext {
+		"docx" => xml_text(&zip.required("word/document.xml")?, &WORD, &mut text),
 		"pptx" => {
-			let mut text = String::new();
-			for name in numbered(&archive, "ppt/slides/slide") {
-				text.push_str(&xml_text(&required(&mut archive, &name)?, &SLIDE));
+			for name in zip.numbered("ppt/slides/slide") {
+				xml_text(&zip.required(&name)?, &SLIDE, &mut text);
 				text.push('\n');
+				if text.full {
+					break;
+				}
 			}
-			text
 		}
 		"xlsx" => {
-			let shared = match entry(&mut archive, "xl/sharedStrings.xml")? {
+			let shared = match zip.entry("xl/sharedStrings.xml")? {
 				Some(xml) => shared_strings(&xml),
-				None => Vec::new(),
+				None => SharedStrings::default(),
 			};
-			let mut text = String::new();
-			for name in numbered(&archive, "xl/worksheets/sheet") {
-				text.push_str(&sheet_text(&required(&mut archive, &name)?, &shared));
+			for name in zip.numbered("xl/worksheets/sheet") {
+				sheet_text(&zip.required(&name)?, &shared, &mut text);
 				text.push('\n');
+				if text.full {
+					break;
+				}
 			}
-			text
 		}
-		_ => xml_text(&required(&mut archive, "content.xml")?, &OPEN_DOCUMENT),
-	};
+		_ => xml_text(&zip.required("content.xml")?, &OPEN_DOCUMENT, &mut text),
+	}
 	Ok(Extracted {
-		text: tidy(&text),
+		text: tidy(&text.out),
 		..Extracted::default()
 	})
 }
@@ -321,40 +331,82 @@ pub fn date_in_name(name: &str) -> Option<String> {
 	})
 }
 
-type Archive<'a> = ZipArchive<Cursor<&'a [u8]>>;
+/// An office file being read, with what is left of its decompressed-bytes budget.
+struct Zip<'a> {
+	archive: ZipArchive<Cursor<&'a [u8]>>,
+	budget: u64,
+}
 
-fn entry(archive: &mut Archive<'_>, name: &str) -> Result<Option<Vec<u8>>> {
-	let file = match archive.by_name(name) {
-		Ok(file) => file,
-		Err(zip::result::ZipError::FileNotFound) => return Ok(None),
-		Err(error) => return Err(Error::Invalid(format!("{name}: {error}"))),
-	};
-	let mut out = Vec::new();
-	file.take(MAX_ENTRY_BYTES + 1)
-		.read_to_end(&mut out)
-		.map_err(|error| Error::Invalid(format!("{name}: {error}")))?;
-	if out.len() as u64 > MAX_ENTRY_BYTES {
-		return Err(Error::Invalid(format!("{name} is too large")));
+impl Zip<'_> {
+	fn entry(&mut self, name: &str) -> Result<Option<Vec<u8>>> {
+		let file = match self.archive.by_name(name) {
+			Ok(file) => file,
+			Err(zip::result::ZipError::FileNotFound) => return Ok(None),
+			Err(error) => return Err(Error::Invalid(format!("{name}: {error}"))),
+		};
+		let limit = MAX_ENTRY_BYTES.min(self.budget);
+		let mut out = Vec::new();
+		file.take(limit + 1)
+			.read_to_end(&mut out)
+			.map_err(|error| Error::Invalid(format!("{name}: {error}")))?;
+		let read = out.len() as u64;
+		if read > limit {
+			return Err(Error::Invalid(format!("{name} is too large")));
+		}
+		self.budget -= read;
+		Ok(Some(out))
 	}
-	Ok(Some(out))
+
+	fn required(&mut self, name: &str) -> Result<Vec<u8>> {
+		self.entry(name)?
+			.ok_or_else(|| Error::Invalid(format!("{name} is missing")))
+	}
+
+	/// The first [`MAX_PARTS`] `<prefix><n>.xml` entries in numeric order.
+	fn numbered(&self, prefix: &str) -> Vec<String> {
+		let mut names: Vec<(u32, String)> = self
+			.archive
+			.file_names()
+			.filter_map(|name| {
+				let name = name.ok()?;
+				let number = name.strip_prefix(prefix)?.strip_suffix(".xml")?;
+				Some((number.parse().ok()?, name.to_string()))
+			})
+			.collect();
+		names.sort();
+		names
+			.into_iter()
+			.take(MAX_PARTS)
+			.map(|(_, name)| name)
+			.collect()
+	}
 }
 
-fn required(archive: &mut Archive<'_>, name: &str) -> Result<Vec<u8>> {
-	entry(archive, name)?.ok_or_else(|| Error::Invalid(format!("{name} is missing")))
+/// Text that stops growing at [`MAX_RAW_TEXT_BYTES`].
+#[derive(Default)]
+struct Text {
+	out: String,
+	full: bool,
 }
 
-/// `<prefix><n>.xml` entries in numeric order.
-fn numbered(archive: &Archive<'_>, prefix: &str) -> Vec<String> {
-	let mut names: Vec<(u32, String)> = archive
-		.file_names()
-		.filter_map(|name| {
-			let name = name.ok()?;
-			let number = name.strip_prefix(prefix)?.strip_suffix(".xml")?;
-			Some((number.parse().ok()?, name.to_string()))
-		})
-		.collect();
-	names.sort();
-	names.into_iter().map(|(_, name)| name).collect()
+impl Text {
+	fn push_str(&mut self, text: &str) {
+		let room = MAX_RAW_TEXT_BYTES - self.out.len();
+		if text.len() <= room {
+			self.out.push_str(text);
+			return;
+		}
+		let mut cut = room;
+		while !text.is_char_boundary(cut) {
+			cut -= 1;
+		}
+		self.out.push_str(&text[..cut]);
+		self.full = true;
+	}
+
+	fn push(&mut self, c: char) {
+		self.push_str(c.encode_utf8(&mut [0; 4]));
+	}
 }
 
 struct Rules {
@@ -402,41 +454,37 @@ fn reference(reference: &BytesRef<'_>) -> Option<char> {
 	}
 }
 
-/// Walks the XML, handing each event to `visit` until the end or the first syntax error.
-fn walk(xml: &[u8], mut visit: impl FnMut(&Event<'_>)) {
+/// Walks the XML, handing each event to `visit` until the end, the first syntax error or
+/// `visit` returning false.
+fn walk(xml: &[u8], mut visit: impl FnMut(&Event<'_>) -> bool) {
 	let mut reader = Reader::from_reader(xml);
 	let mut buffer = Vec::new();
 	loop {
 		match reader.read_event_into(&mut buffer) {
 			Ok(Event::Eof) | Err(_) => break,
-			Ok(event) => visit(&event),
+			Ok(event) => {
+				if !visit(&event) {
+					break;
+				}
+			}
 		}
 		buffer.clear();
 	}
 }
 
-fn push_text(out: &mut String, event: &Event<'_>) {
+fn event_text<'a>(event: &'a Event<'_>) -> Option<Cow<'a, str>> {
 	match event {
-		Event::Text(text) => {
-			if let Ok(text) = text.decode() {
-				out.push_str(&text);
-			}
-		}
-		Event::CData(data) => {
-			if let Ok(text) = data.decode() {
-				out.push_str(&text);
-			}
-		}
-		Event::GeneralRef(entity) => out.extend(reference(entity)),
-		_ => {}
+		Event::Text(text) => text.decode().ok(),
+		Event::CData(data) => data.decode().ok(),
+		Event::GeneralRef(entity) => reference(entity).map(|c| Cow::Owned(c.to_string())),
+		_ => None,
 	}
 }
 
-fn xml_text(xml: &[u8], rules: &Rules) -> String {
-	let mut out = String::new();
+fn xml_text(xml: &[u8], rules: &Rules, out: &mut Text) {
 	let mut inside = 0usize;
 	let has = |names: &[&[u8]], name: &[u8]| names.contains(&name);
-	let mark = |out: &mut String, name: &[u8]| {
+	let mark = |out: &mut Text, name: &[u8]| {
 		if has(rules.tab, name) {
 			out.push('\t');
 		} else if has(rules.line_break, name) {
@@ -445,51 +493,83 @@ fn xml_text(xml: &[u8], rules: &Rules) -> String {
 			out.push(' ');
 		}
 	};
-	walk(xml, |event| match event {
-		Event::Start(start) => {
-			let name = start.local_name();
-			if has(rules.text_in, name.as_ref()) {
-				inside += 1;
+	walk(xml, |event| {
+		match event {
+			Event::Start(start) => {
+				let name = start.local_name();
+				if has(rules.text_in, name.as_ref()) {
+					inside += 1;
+				}
+				mark(out, name.as_ref());
 			}
-			mark(&mut out, name.as_ref());
+			Event::Empty(empty) => mark(out, empty.local_name().as_ref()),
+			Event::End(end) => {
+				let name = end.local_name();
+				if has(rules.text_in, name.as_ref()) {
+					inside = inside.saturating_sub(1);
+				}
+				if has(rules.line_after, name.as_ref()) {
+					out.push('\n');
+				}
+			}
+			other if inside > 0 => out.push_str(&event_text(other).unwrap_or_default()),
+			_ => {}
 		}
-		Event::Empty(empty) => mark(&mut out, empty.local_name().as_ref()),
-		Event::End(end) => {
-			let name = end.local_name();
-			if has(rules.text_in, name.as_ref()) {
-				inside = inside.saturating_sub(1);
-			}
-			if has(rules.line_after, name.as_ref()) {
-				out.push('\n');
-			}
-		}
-		other if inside > 0 => push_text(&mut out, other),
-		_ => {}
+		!out.full
 	});
-	out
 }
 
-fn shared_strings(xml: &[u8]) -> Vec<String> {
-	let mut strings = Vec::new();
-	let mut current = String::new();
+/// The strings of `xl/sharedStrings.xml`, kept in one buffer so that many empty ones cost
+/// little.
+#[derive(Default)]
+struct SharedStrings {
+	text: String,
+	ends: Vec<usize>,
+}
+
+impl SharedStrings {
+	fn get(&self, index: usize) -> Option<&str> {
+		let end = *self.ends.get(index)?;
+		let start = index.checked_sub(1).map_or(0, |before| self.ends[before]);
+		Some(&self.text[start..end])
+	}
+}
+
+fn shared_strings(xml: &[u8]) -> SharedStrings {
+	let mut strings = SharedStrings::default();
+	let mut start = 0;
 	let (mut in_text, mut phonetic) = (false, 0usize);
-	walk(xml, |event| match event {
-		Event::Start(start) => match start.local_name().as_ref() {
-			b"si" => current.clear(),
-			b"rPh" => phonetic += 1,
-			b"t" => in_text = true,
+	walk(xml, |event| {
+		match event {
+			Event::Start(start_tag) => match start_tag.local_name().as_ref() {
+				b"si" => strings.text.truncate(start),
+				b"rPh" => phonetic += 1,
+				b"t" => in_text = true,
+				_ => {}
+			},
+			Event::End(end) => match end.local_name().as_ref() {
+				b"si" => {
+					strings.ends.push(strings.text.len());
+					start = strings.text.len();
+				}
+				b"rPh" => phonetic = phonetic.saturating_sub(1),
+				b"t" => in_text = false,
+				_ => {}
+			},
+			Event::Empty(empty) if empty.local_name().as_ref() == b"si" => {
+				strings.text.truncate(start);
+				strings.ends.push(start);
+			}
+			other if in_text && phonetic == 0 => {
+				strings
+					.text
+					.push_str(&event_text(other).unwrap_or_default());
+			}
 			_ => {}
-		},
-		Event::End(end) => match end.local_name().as_ref() {
-			b"si" => strings.push(std::mem::take(&mut current)),
-			b"rPh" => phonetic = phonetic.saturating_sub(1),
-			b"t" => in_text = false,
-			_ => {}
-		},
-		Event::Empty(empty) if empty.local_name().as_ref() == b"si" => strings.push(String::new()),
-		other if in_text && phonetic == 0 => push_text(&mut current, other),
-		_ => {}
+		}
+		true
 	});
+	strings.ends.shrink_to_fit();
 	strings
 }
 
@@ -501,50 +581,65 @@ fn attribute(element: &BytesStart<'_>, name: &[u8]) -> Option<Vec<u8>> {
 		.map(|attribute| attribute.value.into_owned())
 }
 
-fn sheet_text(xml: &[u8], shared: &[String]) -> String {
-	let mut out = String::new();
-	let mut row: Vec<String> = Vec::new();
+/// Rows of tab-separated cells, blank rows left out. Cells go straight into `out`, so a
+/// shared string referenced by many cells costs no more than the text it adds.
+fn sheet_text(xml: &[u8], shared: &SharedStrings, out: &mut Text) {
+	let mut row_start = out.out.len();
+	let mut cells = 0usize;
 	let mut value = String::new();
 	let (mut is_shared, mut in_value) = (false, false);
-	walk(xml, |event| match event {
-		Event::Start(start) => match start.local_name().as_ref() {
-			b"row" => row.clear(),
-			b"c" => {
-				value.clear();
-				is_shared = attribute(start, b"t").as_deref() == Some(b"s");
-			}
-			b"v" | b"t" => in_value = true,
-			_ => {}
-		},
-		Event::End(end) => match end.local_name().as_ref() {
-			b"v" | b"t" => in_value = false,
-			b"c" => {
-				let cell = if is_shared {
-					value
-						.trim()
-						.parse::<usize>()
-						.ok()
-						.and_then(|index| shared.get(index))
-						.cloned()
-						.unwrap_or_default()
-				} else {
-					std::mem::take(&mut value)
-				};
-				row.push(cell);
-			}
-			b"row" => {
-				if row.iter().any(|cell| !cell.trim().is_empty()) {
-					out.push_str(row.join("\t").trim_end());
-					out.push('\n');
+	walk(xml, |event| {
+		match event {
+			Event::Start(start) => match start.local_name().as_ref() {
+				b"row" => {
+					out.out.truncate(row_start);
+					cells = 0;
 				}
-				row.clear();
-			}
+				b"c" => {
+					value.clear();
+					is_shared = attribute(start, b"t").as_deref() == Some(b"s");
+				}
+				b"v" | b"t" => in_value = true,
+				_ => {}
+			},
+			Event::End(end) => match end.local_name().as_ref() {
+				b"v" | b"t" => in_value = false,
+				b"c" => {
+					if cells > 0 {
+						out.push('\t');
+					}
+					cells += 1;
+					let cell = if is_shared {
+						value
+							.trim()
+							.parse::<usize>()
+							.ok()
+							.and_then(|index| shared.get(index))
+							.unwrap_or_default()
+					} else {
+						&value
+					};
+					out.push_str(cell);
+				}
+				b"row" => {
+					let kept = out.out[row_start..].trim_end().len();
+					out.out.truncate(row_start + kept);
+					if kept > 0 {
+						out.push('\n');
+					}
+					row_start = out.out.len();
+					cells = 0;
+				}
+				_ => {}
+			},
+			other if in_value => value.push_str(&event_text(other).unwrap_or_default()),
 			_ => {}
-		},
-		other if in_value => push_text(&mut value, other),
-		_ => {}
+		}
+		!out.full
 	});
-	out
+	if !out.full {
+		out.out.truncate(row_start);
+	}
 }
 
 /// Trailing spaces removed, runs of blank lines collapsed, capped in length.
@@ -916,6 +1011,68 @@ mod tests {
 		));
 		let bytes = archive(&[("other.xml", "<a/>")]);
 		assert!(matches!(office("docx", &bytes), Err(Error::Invalid(_))));
+	}
+
+	/// An archive with `big` stored once and its compressed bytes copied under each name.
+	fn repeated(small: &[(&str, &str)], big: &str, names: &[String]) -> Vec<u8> {
+		let options = SimpleFileOptions::default();
+		let mut source = zip::ZipWriter::new(Cursor::new(Vec::new()));
+		source.start_file("big", options).unwrap();
+		source.write_all(big.as_bytes()).unwrap();
+		let source = source.finish().unwrap().into_inner();
+		let mut source = ZipArchive::new(Cursor::new(source)).unwrap();
+		let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+		for (name, content) in small {
+			writer.start_file(*name, options).unwrap();
+			writer.write_all(content.as_bytes()).unwrap();
+		}
+		for name in names {
+			writer
+				.raw_copy_file_rename(source.by_index_raw(0).unwrap(), name)
+				.unwrap();
+		}
+		writer.finish().unwrap().into_inner()
+	}
+
+	#[test]
+	fn xlsx_shared_string_referenced_by_many_cells_is_bounded() {
+		let shared = format!("<sst><si><t>{}</t></si></sst>", "x".repeat(1 << 20));
+		let sheet = format!(
+			"<worksheet><sheetData><row>{}</row></sheetData></worksheet>",
+			r#"<c t="s"><v>0</v></c>"#.repeat(200_000)
+		);
+		let bytes = repeated(
+			&[("xl/sharedStrings.xml", &shared)],
+			&sheet,
+			&["xl/worksheets/sheet1.xml".to_string()],
+		);
+		assert!(bytes.len() < 1 << 20);
+		let text = office("xlsx", &bytes).unwrap().text;
+		assert_eq!(text.chars().count(), MAX_TEXT_CHARS);
+	}
+
+	#[test]
+	fn pptx_with_many_large_slides_is_bounded() {
+		let slide = format!(
+			r#"<p:sld xmlns:a="a"><a:p><a:r><a:t>{}</a:t></a:r></a:p></p:sld>"#,
+			"y".repeat(8 << 20)
+		);
+		let names: Vec<String> = (1..=400)
+			.map(|n| format!("ppt/slides/slide{n}.xml"))
+			.collect();
+		let bytes = repeated(&[], &slide, &names);
+		let text = office("pptx", &bytes).unwrap().text;
+		assert_eq!(text.chars().count(), MAX_TEXT_CHARS);
+	}
+
+	#[test]
+	fn office_file_decompressing_past_the_archive_budget_is_invalid() {
+		let slide = format!("<p:sld><!--{}--></p:sld>", "z".repeat(16 << 20));
+		let names: Vec<String> = (1..=20)
+			.map(|n| format!("ppt/slides/slide{n}.xml"))
+			.collect();
+		let bytes = repeated(&[], &slide, &names);
+		assert!(matches!(office("pptx", &bytes), Err(Error::Invalid(_))));
 	}
 
 	#[test]
