@@ -578,7 +578,7 @@
 	}
 	.secret {
 		padding: var(--sp-2) var(--sp-3);
-		border-radius: var(--radius-md);
-		background: var(--bg-elevated);
+		border-radius: var(--r-md);
+		background: var(--bg-elevated-2);
 	}
 </style>

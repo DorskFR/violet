@@ -1,14 +1,4 @@
 {
 	"version": 1,
-	"findings": {
-		"src/app.css": {
-			"no-unknown-token": 1
-		},
-		"src/lib/components/SplitDialog.svelte": {
-			"no-unknown-token": 2
-		},
-		"src/routes/settings/+page.svelte": {
-			"no-unknown-token": 1
-		}
-	}
+	"findings": {}
 }

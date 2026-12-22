@@ -3,7 +3,7 @@
 mark {
 	background: color-mix(in srgb, var(--accent) 28%, transparent);
 	color: inherit;
-	border-radius: var(--radius-sm);
+	border-radius: var(--r-xs);
 	padding-inline: 1px;
 }
 
