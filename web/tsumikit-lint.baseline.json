@@ -1,0 +1,32 @@
+{
+	"version": 1,
+	"findings": {
+		"src/app.css": {
+			"no-unknown-token": 1
+		},
+		"src/lib/components/Connectors.svelte": {
+			"no-unknown-token": 1
+		},
+		"src/lib/components/DocumentRow.svelte": {
+			"no-unknown-token": 1
+		},
+		"src/lib/components/PageView.svelte": {
+			"no-unknown-token": 2
+		},
+		"src/lib/components/SplitDialog.svelte": {
+			"no-unknown-token": 2
+		},
+		"src/routes/activity/+page.svelte": {
+			"no-unknown-token": 1
+		},
+		"src/routes/duplicates/+page.svelte": {
+			"no-unknown-token": 2
+		},
+		"src/routes/scan/+page.svelte": {
+			"no-unknown-token": 1
+		},
+		"src/routes/settings/+page.svelte": {
+			"no-unknown-token": 1
+		}
+	}
+}
