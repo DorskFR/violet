@@ -1,7 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use uuid::Uuid;
-use violet::ops::{self, Patch};
+use violet::activity;
+use violet::documents::{self, Patch};
 use violet::pipeline::Outcome;
 use violet::{Error, Models};
 use violet_core::{Action, Fact, hash};
@@ -27,7 +28,7 @@ fn conflict<T: std::fmt::Debug>(result: Result<T, Error>) -> String {
 #[tokio::test]
 async fn a_metadata_change_moves_the_file_and_undo_moves_it_back() {
 	let (harness, id, pdf) = letter().await;
-	let before = ops::document(&harness.app, id).unwrap();
+	let before = documents::document(&harness.app, id).unwrap();
 	let patch = Patch {
 		title: Some("  Lease   renewal ".into()),
 		area: Some("Housing".into()),
@@ -43,7 +44,7 @@ async fn a_metadata_change_moves_the_file_and_undo_moves_it_back() {
 		}]),
 	};
 	harness.clock.advance(time::Duration::seconds(1));
-	let changed = ops::update(&harness.app, id, patch).unwrap();
+	let changed = documents::update(&harness.app, id, patch).unwrap();
 	let moved = "Housing/2024/2024-03-14 Landlord Ltd Lease renewal.pdf";
 	assert_eq!(changed.result.path, PathBuf::from(moved));
 	assert_eq!(harness.paths(), [moved]);
@@ -79,11 +80,11 @@ async fn a_metadata_change_moves_the_file_and_undo_moves_it_back() {
 		other => panic!("{other:?}"),
 	}
 
-	let same = ops::update(&harness.app, id, Patch::default()).unwrap();
+	let same = documents::update(&harness.app, id, Patch::default()).unwrap();
 	assert_eq!(same.entry, None);
 	assert_eq!(harness.entries().len(), 2);
 
-	let cleared = ops::update(
+	let cleared = documents::update(
 		&harness.app,
 		id,
 		Patch {
@@ -97,10 +98,10 @@ async fn a_metadata_change_moves_the_file_and_undo_moves_it_back() {
 		cleared.result.path,
 		PathBuf::from("Housing/Undated/Lease renewal.pdf")
 	);
-	ops::undo(&harness.app, cleared.entry.unwrap()).unwrap();
+	activity::undo(&harness.app, cleared.entry.unwrap()).unwrap();
 	assert_eq!(harness.paths(), [moved]);
 
-	let undo = ops::undo(&harness.app, entry.id).unwrap();
+	let undo = activity::undo(&harness.app, entry.id).unwrap();
 	assert_eq!(kind(&undo), "undo");
 	assert_eq!(harness.paths(), [WHOLE]);
 	assert_eq!(harness.documents()[0].1, before.sidecar);
@@ -110,10 +111,10 @@ async fn a_metadata_change_moves_the_file_and_undo_moves_it_back() {
 	);
 	assert_eq!(harness.file_sha(Path::new(WHOLE)), hash::sha256(&pdf));
 	assert_eq!(
-		conflict(ops::undo(&harness.app, entry.id)),
+		conflict(activity::undo(&harness.app, entry.id)),
 		"already undone"
 	);
-	assert!(conflict(ops::undo(&harness.app, undo.id)).contains("cannot be undone"));
+	assert!(conflict(activity::undo(&harness.app, undo.id)).contains("cannot be undone"));
 }
 
 #[tokio::test]
@@ -134,12 +135,12 @@ async fn invalid_metadata_is_refused() {
 		},
 	] {
 		assert!(matches!(
-			ops::update(&harness.app, id, patch),
+			documents::update(&harness.app, id, patch),
 			Err(Error::Invalid(_))
 		));
 	}
 	assert!(matches!(
-		ops::update(&harness.app, Uuid::new_v4(), Patch::default()),
+		documents::update(&harness.app, Uuid::new_v4(), Patch::default()),
 		Err(Error::NotFound(_))
 	));
 	assert_eq!(harness.entries().len(), 1);
@@ -154,7 +155,7 @@ async fn a_new_name_never_overwrites_another_document() {
 		.one("b.pdf", &text_pdf(&["beta words entirely different"]))
 		.await;
 	let rename = |id| {
-		ops::update(
+		documents::update(
 			&harness.app,
 			id,
 			Patch {
@@ -174,7 +175,7 @@ async fn a_new_name_never_overwrites_another_document() {
 		renamed.result.path,
 		PathBuf::from("Unsorted/Undated/Same (2).pdf")
 	);
-	let again = ops::update(
+	let again = documents::update(
 		&harness.app,
 		second,
 		Patch {
@@ -189,7 +190,7 @@ async fn a_new_name_never_overwrites_another_document() {
 #[tokio::test]
 async fn split_and_its_undo() {
 	let (harness, id, pdf) = letter().await;
-	let split = ops::split(&harness.app, id, &[vec![1, 2], vec![3]]).unwrap();
+	let split = documents::split(&harness.app, id, &[vec![1, 2], vec![3]]).unwrap();
 	assert_eq!(split.result.documents.len(), 2);
 	assert_eq!(
 		harness.paths(),
@@ -217,7 +218,7 @@ async fn split_and_its_undo() {
 
 	let entry = harness.last_entry();
 	assert_eq!((kind(&entry), Some(entry.id)), ("split", split.entry));
-	ops::undo(&harness.app, entry.id).unwrap();
+	activity::undo(&harness.app, entry.id).unwrap();
 	assert_eq!(harness.paths(), [WHOLE]);
 	let (path, sidecar) = harness.app.index().get(id).unwrap().unwrap();
 	assert_eq!(harness.file_sha(&path), hash::sha256(&pdf));
@@ -232,20 +233,20 @@ async fn split_and_its_undo() {
 async fn split_refuses_bad_groups_and_other_files() {
 	let (harness, id, _) = letter().await;
 	assert!(matches!(
-		ops::split(&harness.app, id, &[]),
+		documents::split(&harness.app, id, &[]),
 		Err(Error::Invalid(_))
 	));
 	assert!(matches!(
-		ops::split(&harness.app, id, &[vec![4]]),
+		documents::split(&harness.app, id, &[vec![4]]),
 		Err(Error::Invalid(_))
 	));
 	let text = harness.one("note.txt", b"just a note").await;
 	assert!(matches!(
-		ops::split(&harness.app, text, &[vec![1]]),
+		documents::split(&harness.app, text, &[vec![1]]),
 		Err(Error::Invalid(_))
 	));
 	assert!(matches!(
-		ops::rotate(&harness.app, text, &[1], 90),
+		documents::rotate(&harness.app, text, &[1], 90),
 		Err(Error::Invalid(_))
 	));
 	assert_eq!(harness.entries().len(), 2);
@@ -255,7 +256,7 @@ async fn split_refuses_bad_groups_and_other_files() {
 #[tokio::test]
 async fn rotate_and_its_undo() {
 	let (harness, id, pdf) = letter().await;
-	let rotated = ops::rotate(&harness.app, id, &[1, 3], 90).unwrap();
+	let rotated = documents::rotate(&harness.app, id, &[1, 3], 90).unwrap();
 	let sha = rotated.result.sidecar.sha256.clone();
 	assert_ne!(sha, hash::sha256(&pdf));
 	assert_eq!(harness.file_sha(Path::new(WHOLE)), sha);
@@ -271,15 +272,15 @@ async fn rotate_and_its_undo() {
 		other => panic!("{other:?}"),
 	}
 	assert!(matches!(
-		ops::rotate(&harness.app, id, &[1], 45),
+		documents::rotate(&harness.app, id, &[1], 45),
 		Err(Error::Invalid(_))
 	));
 	assert!(matches!(
-		ops::rotate(&harness.app, id, &[9], 90),
+		documents::rotate(&harness.app, id, &[9], 90),
 		Err(Error::Invalid(_))
 	));
 
-	ops::undo(&harness.app, rotated.entry.unwrap()).unwrap();
+	activity::undo(&harness.app, rotated.entry.unwrap()).unwrap();
 	assert_eq!(harness.file_sha(Path::new(WHOLE)), hash::sha256(&pdf));
 	let restored = harness.app.index().get(id).unwrap().unwrap().1;
 	assert_eq!(restored.sha256, hash::sha256(&pdf));
@@ -290,7 +291,7 @@ async fn rotate_and_its_undo() {
 #[tokio::test]
 async fn delete_pages_and_its_undo() {
 	let (harness, id, pdf) = letter().await;
-	let edited = ops::delete_pages(&harness.app, id, &[2]).unwrap();
+	let edited = documents::delete_pages(&harness.app, id, &[2]).unwrap();
 	let sidecar = &edited.result.sidecar;
 	assert_eq!(sidecar.sources[0].pages, [1, 3]);
 	let texts: Vec<_> = sidecar
@@ -303,11 +304,11 @@ async fn delete_pages_and_its_undo() {
 	assert_eq!(violet_pdf::page_count(&bytes).unwrap(), 2);
 	assert_eq!(sidecar.sha256, hash::sha256(&bytes));
 	assert!(matches!(
-		ops::delete_pages(&harness.app, id, &[1, 2]),
+		documents::delete_pages(&harness.app, id, &[1, 2]),
 		Err(Error::Invalid(_))
 	));
 
-	ops::undo(&harness.app, edited.entry.unwrap()).unwrap();
+	activity::undo(&harness.app, edited.entry.unwrap()).unwrap();
 	assert_eq!(harness.file_sha(Path::new(WHOLE)), hash::sha256(&pdf));
 	let restored = harness.app.index().get(id).unwrap().unwrap().1;
 	assert_eq!(restored.pages.len(), 3);
@@ -317,11 +318,11 @@ async fn delete_pages_and_its_undo() {
 #[tokio::test]
 async fn delete_and_its_undo() {
 	let (harness, id, pdf) = letter().await;
-	let sidecar = ops::document(&harness.app, id).unwrap().sidecar;
-	let entry = ops::delete(&harness.app, id).unwrap();
+	let sidecar = documents::document(&harness.app, id).unwrap().sidecar;
+	let entry = documents::delete(&harness.app, id).unwrap();
 	assert!(harness.documents().is_empty());
 	assert!(matches!(
-		ops::document(&harness.app, id),
+		documents::document(&harness.app, id),
 		Err(Error::NotFound(_))
 	));
 	let sha = hash::sha256(&pdf);
@@ -330,14 +331,17 @@ async fn delete_and_its_undo() {
 		[format!("{sha}.pdf"), format!("{sha}.sidecar.json")]
 	);
 	assert!(matches!(
-		ops::delete(&harness.app, id),
+		documents::delete(&harness.app, id),
 		Err(Error::NotFound(_))
 	));
 
-	ops::undo(&harness.app, entry).unwrap();
+	activity::undo(&harness.app, entry).unwrap();
 	assert_eq!(harness.paths(), [WHOLE]);
 	assert_eq!(harness.file_sha(Path::new(WHOLE)), sha);
-	assert_eq!(ops::document(&harness.app, id).unwrap().sidecar, sidecar);
+	assert_eq!(
+		documents::document(&harness.app, id).unwrap().sidecar,
+		sidecar
+	);
 }
 
 #[tokio::test]
@@ -347,7 +351,7 @@ async fn merge_and_its_undo() {
 	let two = text_pdf(&["beta page", "gamma page of the second file"]);
 	let first = harness.one("one.pdf", &one).await;
 	let second = harness.one("two.pdf", &two).await;
-	ops::update(
+	documents::update(
 		&harness.app,
 		second,
 		Patch {
@@ -356,17 +360,17 @@ async fn merge_and_its_undo() {
 		},
 	)
 	.unwrap();
-	let second_sidecar = ops::document(&harness.app, second).unwrap().sidecar;
+	let second_sidecar = documents::document(&harness.app, second).unwrap().sidecar;
 
 	assert!(matches!(
-		ops::merge(&harness.app, &[first]),
+		documents::merge(&harness.app, &[first]),
 		Err(Error::Invalid(_))
 	));
 	assert!(matches!(
-		ops::merge(&harness.app, &[first, first]),
+		documents::merge(&harness.app, &[first, first]),
 		Err(Error::Invalid(_))
 	));
-	let merged = ops::merge(&harness.app, &[first, second]).unwrap();
+	let merged = documents::merge(&harness.app, &[first, second]).unwrap();
 	assert_eq!(harness.paths(), ["Unsorted/Undated/one.pdf"]);
 	let sidecar = &merged.result.sidecar;
 	assert_ne!(sidecar.id, first);
@@ -380,7 +384,7 @@ async fn merge_and_its_undo() {
 	assert_eq!(sidecar.sha256, hash::sha256(&bytes));
 	assert!(harness.app.index().get(first).unwrap().is_none());
 
-	ops::undo(&harness.app, merged.entry.unwrap()).unwrap();
+	activity::undo(&harness.app, merged.entry.unwrap()).unwrap();
 	assert_eq!(
 		harness.paths(),
 		["Unsorted/Undated/one.pdf", "Unsorted/Undated/two.pdf"]
@@ -394,7 +398,7 @@ async fn merge_and_its_undo() {
 		hash::sha256(&two)
 	);
 	assert_eq!(
-		ops::document(&harness.app, second).unwrap().sidecar,
+		documents::document(&harness.app, second).unwrap().sidecar,
 		second_sidecar
 	);
 	assert!(harness.app.index().get(sidecar.id).unwrap().is_none());
@@ -408,7 +412,7 @@ async fn undoing_an_ingest_takes_the_documents_out_and_keeps_the_original() {
 	let Outcome::Filed { entry, documents } = harness.ingest("three.pdf", &pdf).await else {
 		panic!("not filed");
 	};
-	ops::undo(&harness.app, entry).unwrap();
+	activity::undo(&harness.app, entry).unwrap();
 	assert!(harness.documents().is_empty());
 	assert!(harness.inbox().is_empty());
 	for (id, _) in &documents {
@@ -432,10 +436,10 @@ async fn undoing_an_ingest_takes_the_documents_out_and_keeps_the_original() {
 async fn undo_is_refused_when_something_changed_since() {
 	let (harness, id, _) = letter().await;
 	let ingest = harness.entries()[0].id;
-	let rotated = ops::rotate(&harness.app, id, &[1], 180).unwrap();
-	assert!(conflict(ops::undo(&harness.app, ingest)).contains("Rotated pages 1 by 180°"));
+	let rotated = documents::rotate(&harness.app, id, &[1], 180).unwrap();
+	assert!(conflict(activity::undo(&harness.app, ingest)).contains("Rotated pages 1 by 180°"));
 
-	let activity = ops::activity(&harness.app, 10).unwrap();
+	let activity = activity::activity(&harness.app, 10).unwrap();
 	let flags: Vec<_> = activity
 		.iter()
 		.map(|item| (kind(&item.entry), item.undone, item.undoable))
@@ -448,20 +452,22 @@ async fn undo_is_refused_when_something_changed_since() {
 	let file = harness.app.library.library_dir().join(WHOLE);
 	let edited = std::fs::read(&file).unwrap();
 	std::fs::write(&file, b"%PDF-1.4 tampered").unwrap();
-	assert!(conflict(ops::undo(&harness.app, rotated.entry.unwrap())).contains("changed since"));
+	assert!(
+		conflict(activity::undo(&harness.app, rotated.entry.unwrap())).contains("changed since")
+	);
 	std::fs::write(&file, &edited).unwrap();
 
-	ops::undo(&harness.app, rotated.entry.unwrap()).unwrap();
-	let flags: Vec<_> = ops::activity(&harness.app, 2)
+	activity::undo(&harness.app, rotated.entry.unwrap()).unwrap();
+	let flags: Vec<_> = activity::activity(&harness.app, 2)
 		.unwrap()
 		.iter()
 		.map(|item| (kind(&item.entry), item.undone, item.undoable))
 		.collect();
 	assert_eq!(flags, [("undo", false, false), ("edit_pages", true, false)]);
-	ops::undo(&harness.app, ingest).unwrap();
+	activity::undo(&harness.app, ingest).unwrap();
 	assert!(harness.documents().is_empty());
 	assert!(matches!(
-		ops::undo(&harness.app, Uuid::new_v4()),
+		activity::undo(&harness.app, Uuid::new_v4()),
 		Err(Error::NotFound(_))
 	));
 }
@@ -560,20 +566,23 @@ async fn a_json_input_keeps_its_name_through_edits_and_nothing_stashed_is_overwr
 	let json = br#"{"invoice": 42, "total": "133.90 EUR"}"#;
 	let sha = hash::sha256(json);
 	let id = harness.one("data.json", json).await;
-	let filed = ops::document(&harness.app, id).unwrap().path;
+	let filed = documents::document(&harness.app, id).unwrap().path;
 	assert!(filed.to_string_lossy().ends_with(".json.txt"), "{filed:?}");
 	let patch = Patch {
 		title: Some("Invoice 42".into()),
 		..Patch::default()
 	};
-	let edited = ops::update(&harness.app, id, patch).unwrap().result.path;
+	let edited = documents::update(&harness.app, id, patch)
+		.unwrap()
+		.result
+		.path;
 	assert!(
 		edited.to_string_lossy().ends_with("Invoice 42.json.txt"),
 		"{edited:?}"
 	);
 
-	let sidecar = ops::document(&harness.app, id).unwrap().sidecar;
-	let entry = ops::delete(&harness.app, id).unwrap();
+	let sidecar = documents::document(&harness.app, id).unwrap().sidecar;
+	let entry = documents::delete(&harness.app, id).unwrap();
 	assert_eq!(
 		harness.originals(),
 		[
@@ -596,8 +605,8 @@ async fn a_json_input_keeps_its_name_through_edits_and_nothing_stashed_is_overwr
 		std::slice::from_ref(&sidecar)
 	);
 
-	ops::undo(&harness.app, entry).unwrap();
-	let restored = ops::document(&harness.app, id).unwrap();
+	activity::undo(&harness.app, entry).unwrap();
+	let restored = documents::document(&harness.app, id).unwrap();
 	assert_eq!(restored.path, edited);
 	assert_eq!(restored.sidecar, sidecar);
 }
@@ -625,7 +634,7 @@ async fn page_edits_of_a_password_protected_pdf_are_refused_as_invalid() {
 	let (harness, id, pdf) = letter().await;
 	let locked = password_protected(&pdf);
 	let library = &harness.app.library;
-	let mut sidecar = ops::document(&harness.app, id).unwrap().sidecar;
+	let mut sidecar = documents::document(&harness.app, id).unwrap().sidecar;
 	sidecar.sha256 = hash::sha256(&locked);
 	library
 		.write_document(Path::new(WHOLE), &locked, &sidecar)
@@ -634,9 +643,9 @@ async fn page_edits_of_a_password_protected_pdf_are_refused_as_invalid() {
 	let entries = harness.entries().len();
 
 	for result in [
-		ops::rotate(&harness.app, id, &[1], 90).map(|_| ()),
-		ops::delete_pages(&harness.app, id, &[1]).map(|_| ()),
-		ops::split(&harness.app, id, &[vec![1], vec![2, 3]]).map(|_| ()),
+		documents::rotate(&harness.app, id, &[1], 90).map(|_| ()),
+		documents::delete_pages(&harness.app, id, &[1]).map(|_| ()),
+		documents::split(&harness.app, id, &[vec![1], vec![2, 3]]).map(|_| ()),
 	] {
 		match result {
 			Err(Error::Invalid(message)) => assert!(message.contains("password"), "{message}"),
@@ -653,17 +662,20 @@ async fn page_edits_of_a_password_protected_pdf_are_refused_as_invalid() {
 #[tokio::test]
 async fn merging_the_parts_of_one_file_keeps_one_source() {
 	let (harness, id, _) = letter().await;
-	let parts = ops::split(&harness.app, id, &[vec![1], vec![2, 3]])
+	let parts = documents::split(&harness.app, id, &[vec![1], vec![2, 3]])
 		.unwrap()
 		.result
 		.documents;
-	let merged = ops::merge(&harness.app, &parts).unwrap().result.sidecar;
+	let merged = documents::merge(&harness.app, &parts)
+		.unwrap()
+		.result
+		.sidecar;
 	assert_eq!(merged.sources.len(), 1);
 	assert_eq!(merged.sources[0].original_name, "letter.pdf");
 	assert_eq!(merged.sources[0].pages, [1, 2, 3]);
 
 	let other = harness.one("other.pdf", &text_pdf(&["other words"])).await;
-	let mixed = ops::merge(&harness.app, &[merged.id, other])
+	let mixed = documents::merge(&harness.app, &[merged.id, other])
 		.unwrap()
 		.result
 		.sidecar;
@@ -673,7 +685,7 @@ async fn merging_the_parts_of_one_file_keeps_one_source() {
 const RENT: &str = "Acme rent receipt 2022-05-06 for July, total 1400 euros received with thanks";
 
 fn duplicates(harness: &Harness, id: Uuid) -> Vec<Uuid> {
-	ops::document(&harness.app, id).unwrap().duplicates
+	documents::document(&harness.app, id).unwrap().duplicates
 }
 
 #[tokio::test]
@@ -694,7 +706,7 @@ async fn near_duplicates_are_flagged_and_a_dismissal_is_journaled_undone_and_kep
 	assert_eq!(duplicates(&harness, b), [a]);
 	assert!(duplicates(&harness, june).is_empty());
 
-	let dismissed = ops::not_duplicate(&harness.app, a, b).unwrap();
+	let dismissed = documents::not_duplicate(&harness.app, a, b).unwrap();
 	let entry = dismissed.entry.unwrap();
 	assert!(dismissed.result.duplicates.is_empty());
 	assert_eq!(kind(&harness.last_entry()), "not_duplicate");
@@ -710,29 +722,32 @@ async fn near_duplicates_are_flagged_and_a_dismissal_is_journaled_undone_and_kep
 	assert_eq!(on_disk(a), [b]);
 	assert_eq!(on_disk(b), [a]);
 	assert!(duplicates(&harness, b).is_empty());
-	assert_eq!(ops::not_duplicate(&harness.app, b, a).unwrap().entry, None);
+	assert_eq!(
+		documents::not_duplicate(&harness.app, b, a).unwrap().entry,
+		None
+	);
 	assert!(matches!(
-		ops::not_duplicate(&harness.app, a, a),
+		documents::not_duplicate(&harness.app, a, a),
 		Err(Error::Invalid(_))
 	));
 	assert!(matches!(
-		ops::not_duplicate(&harness.app, a, Uuid::new_v4()),
+		documents::not_duplicate(&harness.app, a, Uuid::new_v4()),
 		Err(Error::NotFound(_))
 	));
 
 	assert_eq!(harness.app.reindex().unwrap().documents, 3);
 	assert!(duplicates(&harness, a).is_empty());
 
-	ops::undo(&harness.app, entry).unwrap();
+	activity::undo(&harness.app, entry).unwrap();
 	assert!(on_disk(a).is_empty());
 	assert!(on_disk(b).is_empty());
 	assert_eq!(duplicates(&harness, a), [b]);
 	assert_eq!(harness.app.reindex().unwrap().documents, 3);
 	assert_eq!(duplicates(&harness, a), [b]);
 
-	let kept = ops::delete(&harness.app, b).unwrap();
+	let kept = documents::delete(&harness.app, b).unwrap();
 	assert!(duplicates(&harness, a).is_empty());
-	ops::undo(&harness.app, kept).unwrap();
+	activity::undo(&harness.app, kept).unwrap();
 	assert_eq!(duplicates(&harness, a), [b]);
 }
 
@@ -741,7 +756,7 @@ async fn the_parts_of_one_scan_are_not_near_duplicates() {
 	let fake = splitting_fake().await;
 	let harness = Harness::new(fake.models());
 	let id = harness.one("twice.pdf", &text_pdf(&[RENT, RENT])).await;
-	let parts = ops::split(&harness.app, id, &[vec![1], vec![2]])
+	let parts = documents::split(&harness.app, id, &[vec![1], vec![2]])
 		.unwrap()
 		.result
 		.documents;

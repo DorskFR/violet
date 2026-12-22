@@ -6,7 +6,7 @@ use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
-use violet::{Error, Models, ops, pipeline};
+use violet::{Error, Models, activity, change, pipeline};
 use violet_core::{Action, Sidecar, Source, hash, sidecar};
 
 use crate::common::{Fake, Harness, analysis, is_ocr, kind};
@@ -53,10 +53,10 @@ fn legacy(harness: &Harness, path: &str, bytes: &[u8]) -> Uuid {
 		extra: serde_json::Map::new(),
 	};
 	let mut index = app.index();
-	let mut change = ops::Change::begin(&app, &mut index).unwrap();
+	let mut change = change::Change::begin(&app, &mut index).unwrap();
 	change.create(Path::new(path), bytes, &sidecar).unwrap();
 	let action = Action::Ingest {
-		original: ops::original_name(&sha, Path::new(path)),
+		original: change::original_name(&sha, Path::new(path)),
 		original_name: name.to_string(),
 		documents: vec![(sidecar.id, path.into())],
 	};
@@ -118,7 +118,7 @@ async fn a_photo_filed_without_text_is_read_again_in_place() {
 		"Read the file of Unsorted/Undated/IMG_0001.pdf again, now Personal/Undated/Sea view.pdf"
 	);
 
-	ops::undo(&harness.app, entry.id).unwrap();
+	activity::undo(&harness.app, entry.id).unwrap();
 	assert_eq!(harness.documents(), before);
 }
 
@@ -153,7 +153,7 @@ async fn a_gif_kept_as_it_was_is_read_again_into_a_pdf_and_back_by_undo() {
 	assert_eq!((kind(&entry), entry.actor.as_str()), ("replace", "agent"));
 	assert!(harness.originals().contains(&format!("{gif_sha}.gif")));
 
-	ops::undo(&harness.app, entry.id).unwrap();
+	activity::undo(&harness.app, entry.id).unwrap();
 	assert_eq!(harness.documents(), before);
 	assert_eq!(
 		harness.file_sha(Path::new("Unsorted/Undated/drawing.gif")),

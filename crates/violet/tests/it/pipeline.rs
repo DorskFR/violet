@@ -4,7 +4,7 @@ use std::time::Duration;
 use violet::app::ModelStatus;
 use violet::pipeline::{self, Outcome};
 use violet::watcher::{self, Scanner, Settings};
-use violet::{Models, ops};
+use violet::{Models, activity, documents, status};
 use violet_core::{Action, JobQueue, Query, TextSource, hash};
 
 use crate::common::{
@@ -92,7 +92,7 @@ async fn a_scan_of_two_documents_and_a_blank_page_is_split_and_filed() {
 	assert!(harness.inbox().is_empty());
 	assert_eq!(harness.originals(), [format!("{sha}.pdf")]);
 
-	let status = ops::status(&harness.app, harness.app.model_status().await).unwrap();
+	let status = status::status(&harness.app, harness.app.model_status().await).unwrap();
 	assert_eq!(
 		(status.jobs.done, status.jobs.failed, status.inbox),
 		(1, 0, 0)
@@ -146,7 +146,7 @@ async fn the_same_bytes_again_are_a_duplicate() {
 	assert!(!harness.app.library.inbox().join("sub/again.pdf").exists());
 	assert_eq!(harness.originals().len(), 1);
 
-	violet::ops::undo(&harness.app, entry.id).unwrap();
+	violet::activity::undo(&harness.app, entry.id).unwrap();
 	assert_eq!(harness.paths(), [RECEIPT, BILL]);
 }
 
@@ -446,10 +446,10 @@ async fn a_replacement_dropped_in_the_inbox_is_a_duplicate() {
 
 	assert_eq!(assert_duplicate(&harness, "again.txt", better).await, id);
 	assert_eq!(fake.analysis_requests(), analyses);
-	ops::undo(&harness.app, harness.last_entry().id).unwrap();
+	activity::undo(&harness.app, harness.last_entry().id).unwrap();
 	assert_eq!(harness.documents(), after);
 
-	ops::undo(&harness.app, replaced).unwrap();
+	activity::undo(&harness.app, replaced).unwrap();
 	assert_eq!(harness.documents(), original);
 	assert_ne!(harness.one("again.txt", better).await, id);
 	assert_eq!(harness.documents().len(), 2);
@@ -463,15 +463,15 @@ async fn a_replacement_is_a_duplicate_after_a_split_and_a_merge() {
 	let pdf = three_pages();
 	replace(&harness, id, "three.pdf", &pdf).await;
 
-	let parts = ops::split(&harness.app, id, &[vec![1], vec![2], vec![3]])
+	let parts = documents::split(&harness.app, id, &[vec![1], vec![2], vec![3]])
 		.unwrap()
 		.result
 		.documents;
-	ops::delete(&harness.app, parts[2]).unwrap();
+	documents::delete(&harness.app, parts[2]).unwrap();
 	let analyses = fake.analysis_requests();
 	assert!(parts[..2].contains(&assert_duplicate(&harness, "again.pdf", &pdf).await));
 
-	let merged = ops::merge(&harness.app, &parts[..2]).unwrap().result;
+	let merged = documents::merge(&harness.app, &parts[..2]).unwrap().result;
 	assert_eq!(
 		assert_duplicate(&harness, "again.pdf", &pdf).await,
 		merged.sidecar.id
@@ -489,7 +489,7 @@ async fn a_failing_model_fails_the_job_and_leaves_the_file() {
 	let done = watcher::drain(&harness.app).await.unwrap();
 	assert!(done[0].1.is_err());
 
-	let status = ops::status(&harness.app, ModelStatus::default()).unwrap();
+	let status = status::status(&harness.app, ModelStatus::default()).unwrap();
 	assert_eq!(
 		(status.jobs.failed, status.jobs.done, status.inbox),
 		(1, 0, 1)
@@ -537,7 +537,7 @@ async fn a_job_that_takes_too_long_fails_visibly_and_leaves_the_file() {
 		"gave up on \"slow.pdf\": reading it took longer than 300ms"
 	);
 
-	let status = ops::status(&harness.app, ModelStatus::default()).unwrap();
+	let status = status::status(&harness.app, ModelStatus::default()).unwrap();
 	assert_eq!((status.jobs.failed, status.inbox), (1, 1));
 	assert_eq!(status.failed[0].error.as_deref(), Some(error.as_str()));
 	assert_eq!(harness.inbox(), ["slow.pdf"]);
@@ -670,7 +670,7 @@ async fn a_mail_without_extension_is_not_given_one_from_a_dot_in_its_name() {
 	let harness = Harness::new(Models::default());
 	let mail = "From: Shop <orders@shop.test>\r\nTo: me@home.test\r\nSubject: Your order\r\nDate: Thu, 14 Mar 2024 10:00:00 +0900\r\n\r\nThanks for your order.\r\n";
 	let id = harness.one("Re. Your order", mail.as_bytes()).await;
-	let path = ops::document(&harness.app, id).unwrap().path;
+	let path = documents::document(&harness.app, id).unwrap().path;
 	assert_eq!(path.extension().unwrap(), "eml", "{path:?}");
 	assert_eq!(harness.originals(), [hash::sha256(mail.as_bytes())]);
 }

@@ -8,8 +8,8 @@ use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use violet::auth::{AuthConfig, Role, Scope, USERS_FILE, User};
+use violet::documents::{self, Patch};
 use violet::http::router;
-use violet::ops::{self, Patch};
 use violet::pipeline::{self, Outcome};
 use violet::users::{self, NO_CHECK};
 
@@ -1020,7 +1020,7 @@ async fn near_duplicates_are_found_within_one_library() {
 		area: Some("Health".into()),
 		..Patch::default()
 	};
-	ops::update(&api.harness.app, second, patch).unwrap();
+	documents::update(&api.harness.app, second, patch).unwrap();
 	assert_eq!(pairs(api.ok("/api/duplicates", alex).await), 1);
 	let before = api.harness.entries().len();
 	let refused = api

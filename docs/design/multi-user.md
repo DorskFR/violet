@@ -15,7 +15,7 @@ Household scale: a few people share one server, each with a library of their own
 ## Non-goals
 
 - Per-document ACLs, groups, or sharing documents between libraries.
-- Signup, invitations, email password reset. An admin sets or resets passwords; the CLI is the
+- Open signup, email password reset. An admin sets or resets passwords; the CLI is the
   last resort.
 - Client-certificate identity. The tegata mTLS gateway stays in front of violet and decides
   which devices may connect at all. It no longer says who the person is.

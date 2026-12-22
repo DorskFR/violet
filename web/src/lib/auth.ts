@@ -41,6 +41,11 @@ export function hasSession(me: Me | null): boolean {
 	return me?.via === 'session';
 }
 
+/** The pages for people who are not signed in yet. */
+export function isEntry(path: string): boolean {
+	return path === '/login' || path === '/invite';
+}
+
 export type Login = Pick<AuthState, 'mode' | 'setup'>;
 
 export function signInEntry(login: Login | null, me: Me | null): string | null {

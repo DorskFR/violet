@@ -3,7 +3,6 @@
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
 
 use axum::extract::{ConnectInfo, Extension, FromRequestParts, Path, Request, State};
 use axum::http::header::{SET_COOKIE, USER_AGENT};
@@ -17,21 +16,27 @@ use kagi::{
 	PasskeyRole, Proof, PublicKeyCredential, RegisterPublicKeyCredential, RegistrationChallenge,
 	SignInChallenge,
 };
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use time::OffsetDateTime;
 use violet_core::Session;
 
-use crate::auth::{
-	LoginMode, Role, Scope, StoredPasskey, User, Via, passkey_credential, password_credential,
-	session_cookie, valid_label,
+use super::service::{
+	at, enabled, invited, live_sessions, may_set_up, me, name_of, own_account, recent_sign_in,
+	session_hash, setup_token, wait, whole_seconds,
 };
-use crate::http::{JsonBody, ServerState, csrf, from_a_page, writes};
+use super::types::{
+	AddFinish, AuthState, Credentials, Finish, InviteToken, Invited, MaybeNamed, Me, Named,
+	PasswordChange, SessionView, SetUp, SetUpFinish,
+};
+use crate::auth::{
+	LoginMode, StoredPasskey, User, Via, passkey_credential, password_credential, session_cookie,
+	valid_label,
+};
+use crate::http::{JsonBody, ServerState, Tenant, csrf, from_a_page, writes};
 use crate::login::{self, WRONG_PASSKEY, WRONG_PASSWORD, check_password};
 use crate::passkeys::{Store, refused, sign_in_refused};
 use crate::server::blocking;
 use crate::users::{self, NO_CHECK, PasskeyView};
-use crate::{App, Error, Result, Server};
+use crate::{Error, Result, Server};
 
 const SESSION_ID: usize = 16;
 
@@ -40,6 +45,9 @@ pub fn router(server: Arc<Server>) -> Router<Arc<Server>> {
 		.route("/auth", get(state))
 		.route("/auth/setup/start", post(setup_start))
 		.route("/auth/setup/finish", post(setup_finish))
+		.route("/auth/invite", post(invite_view))
+		.route("/auth/invite/start", post(invite_start))
+		.route("/auth/invite/finish", post(invite_finish))
 		.route("/auth/login", post(sign_in))
 		.route("/auth/passkey/start", post(passkey_start))
 		.route("/auth/passkey/autofill", post(passkey_autofill))
@@ -115,77 +123,6 @@ async fn signed_in(State(server): ServerState, mut request: Request, next: Next)
 	}
 	request.extensions_mut().insert(user);
 	next.run(request).await
-}
-
-fn enabled(server: &Server) -> Result<()> {
-	match server.auth.mode() {
-		LoginMode::Off => Err(Error::NotFound("no such endpoint".into())),
-		_ => Ok(()),
-	}
-}
-
-fn name_of(user: &User) -> Result<&str> {
-	user.name
-		.as_deref()
-		.ok_or_else(|| Error::Forbidden("sign in first".into()))
-}
-
-#[derive(Serialize)]
-pub struct Me {
-	/// The CSRF token of the session the request was signed in with.
-	csrf: Option<String>,
-	name: Option<String>,
-	role: Role,
-	scope: Scope,
-	via: Via,
-	/// The areas of the documents of this user's library.
-	areas: Vec<String>,
-	/// Whether the library has a users file.
-	users: bool,
-	password: bool,
-	passkeys: Vec<String>,
-}
-
-pub fn me(app: &App, user: User) -> Result<Me> {
-	let areas = app
-		.index()
-		.facets()?
-		.areas
-		.into_iter()
-		.map(|facet| facet.value)
-		.collect();
-	let users = app.auth.users()?;
-	let account = users
-		.as_deref()
-		.zip(user.name.as_deref())
-		.and_then(|(users, name)| users.get(name));
-	Ok(Me {
-		csrf: user.session.as_ref().map(|session| session.csrf.clone()),
-		users: users.is_some(),
-		password: account.is_some_and(|account| account.password.is_some()),
-		passkeys: account
-			.map(|account| {
-				account
-					.passkeys
-					.iter()
-					.map(|passkey| passkey.name.clone())
-					.collect()
-			})
-			.unwrap_or_default(),
-		name: user.name,
-		role: user.role,
-		scope: user.scope,
-		via: user.via,
-		areas,
-	})
-}
-
-#[derive(Serialize)]
-struct AuthState {
-	mode: LoginMode,
-	/// Whether no account has a credential yet, so the first admin can be created.
-	setup: bool,
-	user: Option<Me>,
 }
 
 async fn state(
@@ -269,20 +206,6 @@ fn client(server: &Server, headers: &HeaderMap, peer: Option<IpAddr>) -> Option<
 	login::client(headers, peer, &server.auth.config().trusted_proxies)
 }
 
-fn wait(server: &Server, name: Option<&str>, address: Option<IpAddr>) -> Result<()> {
-	match server.auth.login.limited(name, address) {
-		Some(wait) => Err(Error::TooMany(wait.as_secs_f64().ceil() as u64)),
-		None => Ok(()),
-	}
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Credentials {
-	name: String,
-	password: String,
-}
-
 async fn sign_in(
 	State(server): ServerState,
 	Peer(peer): Peer,
@@ -312,85 +235,9 @@ async fn sign_in(
 	}
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Named {
-	name: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct MaybeNamed {
-	#[serde(default)]
-	name: Option<String>,
-}
-
-impl MaybeNamed {
-	fn name(&self) -> Option<&str> {
-		self.name
-			.as_deref()
-			.map(str::trim)
-			.filter(|name| !name.is_empty())
-	}
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Finish {
-	ceremony: String,
-	credential: Value,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SetUp {
-	name: String,
-	token: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SetUpFinish {
-	ceremony: String,
-	credential: Value,
-	token: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct AddFinish {
-	ceremony: String,
-	credential: Value,
-}
-
 fn creation(credential: Value) -> Result<RegisterPublicKeyCredential> {
 	serde_json::from_value(credential)
 		.map_err(|_| Error::Invalid("the passkey answer is not a credential".into()))
-}
-
-/// Only the implicit admin, while no account can sign in, creates the first admin.
-fn may_set_up(server: &Server, user: Option<User>) -> Result<User> {
-	let Some(user) = user.filter(|user| user.via == Via::Implicit) else {
-		return Err(Error::Forbidden(
-			"only the implicit admin can set the library up".into(),
-		));
-	};
-	if !server.auth.needs_setup()? {
-		return Err(Error::Conflict("the library is set up already".into()));
-	}
-	Ok(user)
-}
-
-/// The setup token a request carries, once it is checked; a wrong one counts as a failed
-/// sign-in of its address.
-fn setup_token(server: &Server, token: &str, address: Option<IpAddr>) -> Result<String> {
-	wait(server, None, address)?;
-	let token = token.trim();
-	if token.is_empty() || !server.auth.is_setup_token(token)? {
-		server.auth.login.failed(None, address);
-		return Err(Error::Forbidden("the setup token is wrong".into()));
-	}
-	Ok(token.to_string())
 }
 
 async fn setup_start(
@@ -467,8 +314,82 @@ async fn setup_finish(
 	open(&server, &headers, owner, session).await
 }
 
-fn whole_seconds(at: OffsetDateTime) -> OffsetDateTime {
-	at.replace_nanosecond(0).unwrap_or(at)
+async fn invite_view(
+	State(server): ServerState,
+	Peer(peer): Peer,
+	headers: HeaderMap,
+	JsonBody(body): JsonBody<InviteToken>,
+) -> Result<Json<Invited>> {
+	enabled(&server)?;
+	from_a_page(&headers)?;
+	let account = invited(&server, &body.token, client(&server, &headers, peer))?;
+	Ok(Json(Invited {
+		name: account.name,
+		role: account.role,
+	}))
+}
+
+async fn invite_start(
+	State(server): ServerState,
+	Peer(peer): Peer,
+	headers: HeaderMap,
+	JsonBody(body): JsonBody<InviteToken>,
+) -> Result<Json<RegistrationChallenge>> {
+	enabled(&server)?;
+	from_a_page(&headers)?;
+	let kagi = server.auth.passkeys()?;
+	let address = client(&server, &headers, peer);
+	let name = invited(&server, &body.token, address)?.name;
+	let account = kagi::Account {
+		user: name.clone(),
+		name: &name,
+		display_name: &name,
+	};
+	let proof = Proof::Grant {
+		grant: "invite".into(),
+	};
+	Ok(Json(
+		kagi.start_registration(&Store::new(&server), account, proof, &body.token, address)
+			.await
+			.map_err(refused)?,
+	))
+}
+
+async fn invite_finish(
+	State(server): ServerState,
+	Peer(peer): Peer,
+	headers: HeaderMap,
+	JsonBody(body): JsonBody<SetUpFinish>,
+) -> Result<Response> {
+	enabled(&server)?;
+	from_a_page(&headers)?;
+	let kagi = server.auth.passkeys()?;
+	let name = invited(&server, &body.token, client(&server, &headers, peer))?.name;
+	let credential = creation(body.credential)?;
+	let enrolment = kagi
+		.finish_enrolment(
+			&Store::new(&server),
+			&body.ceremony,
+			&body.token,
+			&credential,
+		)
+		.await
+		.map_err(|error| {
+			tracing::info!(%error, "passkey of an invited user refused");
+			refused(error)
+		})?;
+	let session = passkey_credential(enrolment.passkey.cred_id());
+	let stored = StoredPasskey {
+		name: login::free_label(&label(&headers), |_| false),
+		created: whole_seconds(server.auth.now()),
+		credential: enrolment.passkey,
+	};
+	let owner = name.clone();
+	blocking(&server, move |server| {
+		users::accept_invite(server.tenant(&owner)?.as_ref(), &body.token, &owner, stored)
+	})
+	.await?;
+	open(&server, &headers, name, session).await
 }
 
 async fn passkey_start(
@@ -560,14 +481,6 @@ async fn logout(
 		.into_response())
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PasswordChange {
-	#[serde(default)]
-	current: Option<String>,
-	password: String,
-}
-
 async fn change_password(
 	State(server): ServerState,
 	Extension(user): Extension<User>,
@@ -646,22 +559,6 @@ async fn passkeys(
 	))
 }
 
-/// When the session of `user` last signed in, which adding a passkey needs to be recent.
-fn recent_sign_in(user: &User) -> Proof {
-	let at = user.session.as_ref().map_or(0, |session| session.signed_in);
-	Proof::RecentSignIn {
-		at: SystemTime::UNIX_EPOCH + Duration::from_secs(u64::try_from(at).unwrap_or(0)),
-		human: true,
-	}
-}
-
-fn session_hash(user: &User) -> Result<&str> {
-	user.session
-		.as_ref()
-		.map(|session| session.hash.as_str())
-		.ok_or_else(|| Error::Forbidden("sign in first".into()))
-}
-
 /// The name a new passkey gets: the one asked for, else one after this browser.
 fn new_label(
 	account: &crate::auth::Account,
@@ -680,15 +577,6 @@ fn new_label(
 			account.passkey(taken).is_some()
 		})),
 	}
-}
-
-fn own_account(server: &Server, user: &User) -> Result<crate::auth::Account> {
-	let name = name_of(user)?;
-	server
-		.auth
-		.users()?
-		.and_then(|users| users.get(name).cloned())
-		.ok_or_else(|| Error::Forbidden("sign in first".into()))
 }
 
 async fn register_start(
@@ -821,42 +709,6 @@ async fn remove_passkey(
 	Ok(Json(json!({ "entry": entry.id })))
 }
 
-#[derive(Serialize)]
-struct SessionView {
-	id: String,
-	label: String,
-	#[serde(with = "time::serde::rfc3339")]
-	created: OffsetDateTime,
-	#[serde(with = "time::serde::rfc3339")]
-	last_seen: OffsetDateTime,
-	/// When it ends if it stays idle.
-	#[serde(with = "time::serde::rfc3339")]
-	expires: OffsetDateTime,
-	credential: &'static str,
-	current: bool,
-}
-
-fn at(seconds: i64) -> OffsetDateTime {
-	OffsetDateTime::from_unix_timestamp(seconds).unwrap_or(OffsetDateTime::UNIX_EPOCH)
-}
-
-/// The sessions of `user` that can still be used.
-fn live_sessions(server: &Server, user: &User) -> Result<Vec<Session>> {
-	let name = name_of(user)?;
-	let users = server.auth.users()?;
-	let Some(account) = users.as_deref().and_then(|users| users.get(name)) else {
-		return Ok(Vec::new());
-	};
-	let now = server.auth.now().unix_timestamp();
-	Ok(server
-		.auth
-		.sessions()?
-		.list(name)?
-		.into_iter()
-		.filter(|session| login::session_alive(session, now) && account.holds(&session.credential))
-		.collect())
-}
-
 async fn sessions(
 	State(server): ServerState,
 	Extension(user): Extension<User>,
@@ -909,4 +761,13 @@ async fn end_session(
 			.insert(SET_COOKIE, login::clear_cookie());
 	}
 	Ok(response)
+}
+
+pub(crate) async fn who(
+	Extension(app): Tenant,
+	Extension(user): Extension<User>,
+) -> Result<Json<Me>> {
+	Ok(Json(
+		crate::app::blocking(&app, move |app| me(app, user)).await?,
+	))
 }

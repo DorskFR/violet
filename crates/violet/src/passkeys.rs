@@ -168,10 +168,10 @@ pub fn refused(error: kagi::Error) -> Error {
 		kagi::Error::Ceremony | kagi::Error::Purpose | kagi::Error::Binding => {
 			Error::Invalid("the passkey request expired: start again".into())
 		}
-		kagi::Error::Rejected { name: None } => {
+		kagi::Error::Rejected { name: None, .. } => {
 			Error::Invalid("the passkey could not be registered".into())
 		}
-		kagi::Error::Rejected { name: Some(_) } | kagi::Error::Cloned { .. } => {
+		kagi::Error::Rejected { name: Some(_), .. } | kagi::Error::Cloned { .. } => {
 			Error::Unauthorized(WRONG_PASSKEY.into())
 		}
 		kagi::Error::StepUp(_) => Error::Forbidden(
@@ -196,8 +196,8 @@ pub fn refused(error: kagi::Error) -> Error {
 /// counter went backwards, counts against the name and the address.
 pub fn sign_in_refused(login: &Login, error: kagi::Error, address: Option<IpAddr>) -> Error {
 	match error {
-		kagi::Error::Rejected { name } => {
-			tracing::info!("passkey sign-in refused");
+		kagi::Error::Rejected { name, reason } => {
+			tracing::info!(%reason, "passkey sign-in refused");
 			login.failed(name.as_deref(), address);
 			Error::Unauthorized(WRONG_PASSKEY.into())
 		}
@@ -225,6 +225,7 @@ mod tests {
 	fn refusals_answer_without_saying_why_a_sign_in_failed() {
 		let signed_in = refused(kagi::Error::Rejected {
 			name: Some("sam".into()),
+			reason: kagi::Refusal::UnknownCredential,
 		});
 		assert!(matches!(signed_in, Error::Unauthorized(ref m) if m == WRONG_PASSKEY));
 		assert!(matches!(
@@ -254,6 +255,7 @@ mod tests {
 		for refusal in [
 			|name: &str| kagi::Error::Rejected {
 				name: Some(name.into()),
+				reason: kagi::Refusal::UnknownCredential,
 			},
 			|name: &str| kagi::Error::Cloned {
 				name: Some(name.into()),

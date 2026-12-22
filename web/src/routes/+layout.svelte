@@ -18,7 +18,7 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { api, errorMessage, onUnauthorized } from '#lib/api';
-	import { hasSession, loginHref, mustSetUp, needsPasskey, signInEntry } from '#lib/auth';
+	import { hasSession, isEntry, loginHref, mustSetUp, needsPasskey, signInEntry } from '#lib/auth';
 	import { loadMeta, meta, UI_VERSION } from '#lib/meta.svelte.ts';
 	import { m } from '#lib/paraglide/messages.js';
 	import { addPasskey } from '#lib/passkeys';
@@ -34,10 +34,10 @@
 
 	onUnauthorized(() => {
 		signedInAs(null);
-		if (location.pathname !== '/login') goto(loginHref(location.pathname + location.search));
+		if (!isEntry(location.pathname)) goto(loginHref(location.pathname + location.search));
 	});
 
-	if (location.pathname !== '/login') api.me().then(signedInAs, () => {});
+	if (!isEntry(location.pathname)) api.me().then(signedInAs, () => {});
 	loadLogin();
 	loadMeta();
 
@@ -78,7 +78,7 @@
 
 	const me = $derived(session.me);
 	const path = $derived(page.url.pathname);
-	const onLogin = $derived(path === '/login');
+	const onLogin = $derived(isEntry(path));
 
 	$effect(() => {
 		if (mustSetUp(session.login, path)) goto(resolve('/login'));

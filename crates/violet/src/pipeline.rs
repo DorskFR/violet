@@ -13,10 +13,12 @@ use violet_core::{
 };
 use violet_model::{AnalyzeInput, Limits, OCR_TILE_PIXELS, PageInput, Rotation, Segment};
 
+use crate::activity;
 use crate::app::blocking;
 use crate::auth::{Actor, User};
+use crate::change;
+use crate::documents::{self, Changed, DocumentView};
 use crate::extract::{self, Extracted};
-use crate::ops::{self, Changed, DocumentView};
 use crate::{App, Error, Result};
 
 const THUMBNAIL_SIDE: u32 = 512;
@@ -158,7 +160,7 @@ fn start(app: &App, relative: &Path) -> Result<Start> {
 
 /// Stashes an inbox file whose content the document `of` already holds.
 fn set_aside(app: &App, input: &Input, of: Uuid) -> Result<Outcome> {
-	let original = ops::original_name(&input.sha256, &input.path);
+	let original = change::original_name(&input.sha256, &input.path);
 	app.library.stash_bytes(&input.bytes, &original)?;
 	let summary = format!("\"{}\" is a duplicate, kept aside", input.name);
 	let action = Action::Duplicate {
@@ -167,7 +169,7 @@ fn set_aside(app: &App, input: &Input, of: Uuid) -> Result<Outcome> {
 		of,
 	};
 	let actor = Actor::agent(input.uploader.as_deref());
-	let entry = ops::record(app, actor, action, summary)?;
+	let entry = change::record(app, actor, action, summary)?;
 	release(app, &input.path, &input.sha256)?;
 	Ok(Outcome::Duplicate {
 		entry: entry.id,
@@ -188,7 +190,7 @@ fn release(app: &App, path: &Path, sha256: &str) -> Result<()> {
 /// Whether the journal has an ingest of this content that was not undone.
 fn ingested(app: &App, sha256: &str) -> Result<bool> {
 	let entries = app.journal().entries()?;
-	let undone = ops::undone(&entries);
+	let undone = activity::undone(&entries);
 	Ok(entries.iter().any(|entry| match &entry.action {
 		Action::Ingest { original, .. } => {
 			!undone.contains(&entry.id) && original.split('.').next() == Some(sha256)
@@ -206,7 +208,7 @@ fn replaced_in(app: &App, sha256: &str) -> Result<bool> {
 		.map(|(id, ..)| id)
 		.collect();
 	let entries = app.journal().entries()?;
-	let undone = ops::undone(&entries);
+	let undone = activity::undone(&entries);
 	for entry in entries.iter().rev() {
 		if undone.contains(&entry.id) {
 			continue;
@@ -551,7 +553,8 @@ pub async fn reanalyze_as(app: &Arc<App>, by: &User, id: Uuid) -> Result<Changed
 	if app.analyst().is_none() {
 		return Err(Error::Invalid("no model is configured".into()));
 	}
-	let (absolute, path, analysed) = blocking(app, move |app| ops::document_file(app, id)).await?;
+	let (absolute, path, analysed) =
+		blocking(app, move |app| documents::document_file(app, id)).await?;
 	let pages: Vec<Page> = analysed
 		.pages
 		.iter()
@@ -568,7 +571,7 @@ pub async fn reanalyze_as(app: &Arc<App>, by: &User, id: Uuid) -> Result<Changed
 			path.display()
 		)));
 	}
-	let shown = if ops::extension_of(&path) == "pdf" {
+	let shown = if change::extension_of(&path) == "pdf" {
 		let pdf = Arc::new(tokio::fs::read(&absolute).await?);
 		match thumbnails(&pdf, &pages).await {
 			Ok(shown) => shown,
@@ -586,7 +589,7 @@ pub async fn reanalyze_as(app: &Arc<App>, by: &User, id: Uuid) -> Result<Changed
 	let sidecar = with_plan(&analysed, plan);
 	let by = by.clone();
 	blocking(app, move |app| {
-		ops::apply_analysis_as(app, &by, &analysed, sidecar)
+		documents::apply_analysis_as(app, &by, &analysed, sidecar)
 	})
 	.await
 }
@@ -647,7 +650,8 @@ pub async fn reread(app: &Arc<App>, id: Uuid) -> Result<Changed<DocumentView>> {
 }
 
 pub async fn reread_as(app: &Arc<App>, by: &User, id: Uuid) -> Result<Changed<DocumentView>> {
-	let (absolute, path, analysed) = blocking(app, move |app| ops::document_file(app, id)).await?;
+	let (absolute, path, analysed) =
+		blocking(app, move |app| documents::document_file(app, id)).await?;
 	let bytes = tokio::fs::read(&absolute).await?;
 	let name = source_name(&analysed, &path);
 	refile(app, by, analysed, path, &name, bytes, false).await
@@ -675,7 +679,7 @@ pub async fn replace_as(
 	if bytes.is_empty() {
 		return Err(Error::Invalid("the new file is empty".into()));
 	}
-	let (_, path, analysed) = blocking(app, move |app| ops::document_file(app, id)).await?;
+	let (_, path, analysed) = blocking(app, move |app| documents::document_file(app, id)).await?;
 	refile(app, by, analysed, path, name, bytes, true).await
 }
 
@@ -724,7 +728,7 @@ async fn refile(
 	let replaced_by = replacing.then(|| name.to_string());
 	let by = by.clone();
 	blocking(app, move |app| {
-		ops::refile_as(
+		documents::refile_as(
 			app,
 			&by,
 			&analysed,
@@ -818,7 +822,7 @@ fn apply(
 	let at = app.now();
 	let mail = index.mail_hint(&input.sha256)?;
 	let connector = index.connector_hint(&input.sha256)?;
-	let mut change = ops::Change::begin(app, &mut index)?;
+	let mut change = change::Change::begin(app, &mut index)?;
 	for plan in plans {
 		let (bytes, ext) = match content {
 			Content::Pdf { pdf, converted } => (segment_pdf(pdf, &plan, count, *converted)?, "pdf"),
@@ -904,7 +908,7 @@ fn apply(
 				.extra
 				.insert("duplicate_of".into(), of.to_string().into());
 		}
-		let path = ops::free_path(&app.library, &naming::document_path(&sidecar, ext), None);
+		let path = change::free_path(&app.library, &naming::document_path(&sidecar, ext), None);
 		change.create(&path, &bytes, &sidecar)?;
 		documents.push((sidecar.id, path));
 	}
@@ -918,7 +922,7 @@ fn apply(
 		1 => summary.push_str(", dropped 1 blank page"),
 		more => summary.push_str(&format!(", dropped {more} blank pages")),
 	}
-	let original = ops::original_name(&input.sha256, &input.path);
+	let original = change::original_name(&input.sha256, &input.path);
 	app.library.stash_bytes(&input.bytes, &original)?;
 	let action = Action::Ingest {
 		original,

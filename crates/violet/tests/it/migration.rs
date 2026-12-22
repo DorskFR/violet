@@ -5,8 +5,8 @@ use axum::http::StatusCode;
 use serde_json::json;
 use violet::auth::{Role, Scope, User};
 use violet::connectors::Connectors;
+use violet::documents::{self, Patch};
 use violet::migrate::{self, LIBRARY_ITEMS};
-use violet::ops::{self, Patch};
 use violet::pipeline;
 use violet::users::{self, NO_CHECK};
 use violet::{App, Error, Models, Server};
@@ -74,7 +74,11 @@ async fn legacy() -> Legacy {
 		title: Some("Power".into()),
 		..Patch::default()
 	};
-	let edited = ops::update(&app, bill.id, patch).unwrap().result.sidecar.id;
+	let edited = documents::update(&app, bill.id, patch)
+		.unwrap()
+		.result
+		.sidecar
+		.id;
 	let store = ConnectorStore::open(&app.library.connectors_path()).unwrap();
 	store.create(&imap("alex-mail", Some("Alex"))).unwrap();
 	store.create(&imap("sam-mail", Some("sam"))).unwrap();

@@ -8,6 +8,12 @@ export async function signUp(name: string, token: string): Promise<Me> {
 	return api.setupFinish(ceremony, await createPasskey(options), token);
 }
 
+/** Gives the user an invite link is for their first passkey, of this device, and signs them in. */
+export async function acceptInvite(token: string): Promise<Me> {
+	const { ceremony, options } = await api.inviteStart(token);
+	return api.inviteFinish(ceremony, await createPasskey(options), token);
+}
+
 /** Without a name, the device offers the passkeys it holds for violet. */
 export async function signInWithPasskey(name?: string): Promise<Me> {
 	const { ceremony, options } = await api.passkeyLoginStart(name);
