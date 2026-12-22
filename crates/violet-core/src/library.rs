@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use uuid::Uuid;
 
@@ -34,17 +35,30 @@ pub struct Library {
 	root: PathBuf,
 }
 
+/// A child process being started holds a copy of every open file until it runs its program, so
+/// a lock closed meanwhile stays held for a moment.
+const LOCK_PATIENCE: Duration = Duration::from_millis(500);
+const LOCK_RETRY: Duration = Duration::from_millis(10);
+
 /// Takes the exclusive lock of `<root>/.lock`, held until the returned file is closed.
 pub fn lock(root: &Path) -> crate::Result<fs::File> {
+	let given_up = Instant::now() + LOCK_PATIENCE;
 	let file = fs::OpenOptions::new()
 		.create(true)
 		.truncate(false)
 		.write(true)
 		.open(root.join(".lock"))?;
-	match file.try_lock() {
-		Ok(()) => Ok(file),
-		Err(fs::TryLockError::WouldBlock) => Err(crate::Error::Locked(root.display().to_string())),
-		Err(fs::TryLockError::Error(error)) => Err(error.into()),
+	loop {
+		match file.try_lock() {
+			Ok(()) => return Ok(file),
+			Err(fs::TryLockError::WouldBlock) if Instant::now() < given_up => {
+				std::thread::sleep(LOCK_RETRY);
+			}
+			Err(fs::TryLockError::WouldBlock) => {
+				return Err(crate::Error::Locked(root.display().to_string()));
+			}
+			Err(fs::TryLockError::Error(error)) => return Err(error.into()),
+		}
 	}
 }
 
@@ -1082,5 +1096,23 @@ mod tests {
 		library.discard(path, ours.id).unwrap();
 		assert!(names(&library.library_dir()).is_empty());
 		library.discard(path, ours.id).unwrap();
+	}
+
+	#[test]
+	fn a_closed_lock_is_free_while_other_threads_start_processes() {
+		let (_dir, library) = library();
+		let done = std::sync::atomic::AtomicBool::new(false);
+		std::thread::scope(|scope| {
+			for _ in 0..2 {
+				scope.spawn(|| {
+					while !done.load(std::sync::atomic::Ordering::Relaxed) {
+						std::process::Command::new("true").status().unwrap();
+					}
+				});
+			}
+			let refused = (0..3000).filter(|_| library.lock().is_err()).count();
+			done.store(true, std::sync::atomic::Ordering::Relaxed);
+			assert_eq!(refused, 0);
+		});
 	}
 }
