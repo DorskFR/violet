@@ -148,16 +148,14 @@ const SCREENS = [
 			await signIn(page);
 			const token = await page.evaluate(async () => {
 				const me = await (await fetch('/api/me')).json();
-				const send = async (path, body) =>
-					(
-						await fetch(path, {
-							method: 'POST',
-							headers: { 'content-type': 'application/json', 'x-csrf-token': me.csrf },
-							body: JSON.stringify(body),
-						})
-					).json();
+				const send = (path, body) =>
+					fetch(path, {
+						method: 'POST',
+						headers: { 'content-type': 'application/json', 'x-csrf-token': me.csrf },
+						body: JSON.stringify(body),
+					});
 				await send('/api/users', { name: 'lee', role: 'member' });
-				const { token } = await send('/api/users/lee/invite', {});
+				const { token } = await (await send('/api/users/lee/invite', {})).json();
 				await send('/api/auth/logout', {});
 				return token;
 			});
