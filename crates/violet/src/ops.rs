@@ -1291,7 +1291,7 @@ pub fn write_settings(
 	change.commit(actor, action, summary)
 }
 
-fn undone(entries: &[Entry]) -> HashSet<Uuid> {
+pub(crate) fn undone(entries: &[Entry]) -> HashSet<Uuid> {
 	entries
 		.iter()
 		.filter_map(|entry| match entry.action {

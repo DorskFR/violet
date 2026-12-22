@@ -397,6 +397,89 @@ async fn a_run_that_died_while_filing_is_finished_without_duplicates() {
 }
 
 #[tokio::test]
+async fn an_ingest_that_only_missed_its_entry_is_a_duplicate() {
+	let fake = splitting_fake().await;
+	let mut harness = Harness::new(fake.models());
+	let pdf = three_pages();
+	harness.ingest("three.pdf", &pdf).await;
+	let before = harness.documents();
+	std::fs::remove_file(harness.app.library.journal_path()).unwrap();
+
+	harness.reopen(fake.models());
+	let of = assert_duplicate(&harness, "three.pdf", &pdf).await;
+	assert!(before.iter().any(|(_, sidecar)| sidecar.id == of));
+	assert_eq!(harness.entries().len(), 1);
+}
+
+/// Drops the file and checks that it is journaled as a duplicate and changes no document.
+async fn assert_duplicate(harness: &Harness, name: &str, bytes: &[u8]) -> uuid::Uuid {
+	let before = harness.documents();
+	let outcome = harness.ingest(name, bytes).await;
+	let Outcome::Duplicate { entry, of } = outcome else {
+		panic!("not a duplicate: {outcome:?}");
+	};
+	let last = harness.last_entry();
+	assert_eq!((last.id, kind(&last)), (entry, "duplicate"));
+	assert!(harness.inbox().is_empty());
+	assert_eq!(harness.documents(), before);
+	of
+}
+
+async fn replace(harness: &Harness, id: uuid::Uuid, name: &str, bytes: &[u8]) -> uuid::Uuid {
+	pipeline::replace(&harness.app, id, name, bytes.to_vec())
+		.await
+		.unwrap()
+		.entry
+		.unwrap()
+}
+
+#[tokio::test]
+async fn a_replacement_dropped_in_the_inbox_is_a_duplicate() {
+	let fake = splitting_fake().await;
+	let harness = Harness::new(fake.models());
+	let id = harness.one("note.txt", b"a first note of 2022-05-06").await;
+	let original = harness.documents();
+	let better = b"a better note of 2022-05-06";
+	let replaced = replace(&harness, id, "better.txt", better).await;
+	let after = harness.documents();
+	let analyses = fake.analysis_requests();
+
+	assert_eq!(assert_duplicate(&harness, "again.txt", better).await, id);
+	assert_eq!(fake.analysis_requests(), analyses);
+	ops::undo(&harness.app, harness.last_entry().id).unwrap();
+	assert_eq!(harness.documents(), after);
+
+	ops::undo(&harness.app, replaced).unwrap();
+	assert_eq!(harness.documents(), original);
+	assert_ne!(harness.one("again.txt", better).await, id);
+	assert_eq!(harness.documents().len(), 2);
+}
+
+#[tokio::test]
+async fn a_replacement_is_a_duplicate_after_a_split_and_a_merge() {
+	let fake = splitting_fake().await;
+	let harness = Harness::new(fake.models());
+	let id = harness.one("note.txt", b"a first note of 2022-05-06").await;
+	let pdf = three_pages();
+	replace(&harness, id, "three.pdf", &pdf).await;
+
+	let parts = ops::split(&harness.app, id, &[vec![1], vec![2], vec![3]])
+		.unwrap()
+		.result
+		.documents;
+	ops::delete(&harness.app, parts[2]).unwrap();
+	let analyses = fake.analysis_requests();
+	assert!(parts[..2].contains(&assert_duplicate(&harness, "again.pdf", &pdf).await));
+
+	let merged = ops::merge(&harness.app, &parts[..2]).unwrap().result;
+	assert_eq!(
+		assert_duplicate(&harness, "again.pdf", &pdf).await,
+		merged.sidecar.id
+	);
+	assert_eq!(fake.analysis_requests(), analyses);
+}
+
+#[tokio::test]
 async fn a_failing_model_fails_the_job_and_leaves_the_file() {
 	let fake = Fake::start(|_| (500, "out of memory".into())).await;
 	let harness = Harness::new(fake.models());

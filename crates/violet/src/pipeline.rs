@@ -140,32 +140,39 @@ fn start(app: &App, relative: &Path) -> Result<Start> {
 	let index = app.index();
 	let uploader = index.uploader(&sha256)?;
 	let known = index.find_by_sha256(&sha256)?;
-	if let Some(of) = known
-		&& ingested(app, &sha256)?
-	{
-		let original = ops::original_name(&sha256, &path);
-		app.library.stash_bytes(&bytes, &original)?;
-		let summary = format!("\"{name}\" is a duplicate, kept aside");
-		let action = Action::Duplicate {
-			original,
-			original_name: name,
-			of,
-		};
-		let entry = ops::record(app, Actor::agent(uploader.as_deref()), action, summary)?;
-		release(app, &path, &sha256)?;
-		return Ok(Start::Done(Outcome::Duplicate {
-			entry: entry.id,
-			of,
-		}));
-	}
-	Ok(Start::Fresh(Input {
+	let input = Input {
 		path,
 		name,
 		bytes: Arc::new(bytes),
 		sha256,
 		resume: known.is_some(),
 		uploader,
-	}))
+	};
+	if let Some(of) = known
+		&& (ingested(app, &input.sha256)? || replaced_in(app, &input.sha256)?)
+	{
+		return Ok(Start::Done(set_aside(app, &input, of)?));
+	}
+	Ok(Start::Fresh(input))
+}
+
+/// Stashes an inbox file whose content the document `of` already holds.
+fn set_aside(app: &App, input: &Input, of: Uuid) -> Result<Outcome> {
+	let original = ops::original_name(&input.sha256, &input.path);
+	app.library.stash_bytes(&input.bytes, &original)?;
+	let summary = format!("\"{}\" is a duplicate, kept aside", input.name);
+	let action = Action::Duplicate {
+		original,
+		original_name: input.name.clone(),
+		of,
+	};
+	let actor = Actor::agent(input.uploader.as_deref());
+	let entry = ops::record(app, actor, action, summary)?;
+	release(app, &input.path, &input.sha256)?;
+	Ok(Outcome::Duplicate {
+		entry: entry.id,
+		of,
+	})
 }
 
 /// Takes the inbox file out once its content is kept; a version written over it since
@@ -181,19 +188,51 @@ fn release(app: &App, path: &Path, sha256: &str) -> Result<()> {
 /// Whether the journal has an ingest of this content that was not undone.
 fn ingested(app: &App, sha256: &str) -> Result<bool> {
 	let entries = app.journal().entries()?;
-	let undone: HashSet<Uuid> = entries
-		.iter()
-		.filter_map(|entry| match entry.action {
-			Action::Undo { entry } => Some(entry),
-			_ => None,
-		})
-		.collect();
+	let undone = ops::undone(&entries);
 	Ok(entries.iter().any(|entry| match &entry.action {
 		Action::Ingest { original, .. } => {
 			!undone.contains(&entry.id) && original.split('.').next() == Some(sha256)
 		}
 		_ => false,
 	}))
+}
+
+/// Whether a document holds this content because it replaced the document's file, or the file
+/// of one it was split or merged from. Such a source looks like what an unfinished ingest
+/// leaves: only the journal tells them apart.
+fn replaced_in(app: &App, sha256: &str) -> Result<bool> {
+	let mut lineage: HashSet<Uuid> = already_filed(app, sha256)?
+		.into_iter()
+		.map(|(id, ..)| id)
+		.collect();
+	let entries = app.journal().entries()?;
+	let undone = ops::undone(&entries);
+	for entry in entries.iter().rev() {
+		if undone.contains(&entry.id) {
+			continue;
+		}
+		match &entry.action {
+			Action::Split { from, into, .. } if into.iter().any(|(id, _)| lineage.contains(id)) => {
+				lineage.insert(from.0);
+			}
+			Action::Merge { originals, into } if lineage.contains(&into.0) => {
+				lineage.extend(originals.iter().map(|(_, id, _)| *id));
+			}
+			// A replacement that leaves the bytes as they are is journaled as an update.
+			Action::Replace {
+				document, before, ..
+			}
+			| Action::Update {
+				document, before, ..
+			} if lineage.contains(document)
+				&& before.sources.iter().all(|source| source.sha256 != sha256) =>
+			{
+				return Ok(true);
+			}
+			_ => {}
+		}
+	}
+	Ok(false)
 }
 
 /// What a file named `name` holds, from its bytes first and then its extension. A format
@@ -753,6 +792,23 @@ fn apply(
 		.iter()
 		.flat_map(|(_, _, pages)| pages.clone())
 		.collect();
+	let plans: Vec<Plan> = plans
+		.into_iter()
+		.filter(|plan| {
+			let covered = if plan.pages.is_empty() {
+				!filed.is_empty()
+			} else {
+				all_filed || plan.pages.iter().all(|page| filed_pages.contains(page))
+			};
+			!covered
+		})
+		.collect();
+	// Undoing an ingest removes every document it lists, so one that adds none is not recorded.
+	if plans.is_empty()
+		&& let Some((of, ..)) = filed.first()
+	{
+		return set_aside(app, input, *of);
+	}
 	let mut documents: Vec<(Uuid, PathBuf)> = filed
 		.iter()
 		.map(|(id, path, _)| (*id, path.clone()))
@@ -764,14 +820,6 @@ fn apply(
 	let connector = index.connector_hint(&input.sha256)?;
 	let mut change = ops::Change::begin(app, &mut index)?;
 	for plan in plans {
-		let covered = if plan.pages.is_empty() {
-			!filed.is_empty()
-		} else {
-			all_filed || plan.pages.iter().all(|page| filed_pages.contains(page))
-		};
-		if covered {
-			continue;
-		}
 		let (bytes, ext) = match content {
 			Content::Pdf { pdf, converted } => (segment_pdf(pdf, &plan, count, *converted)?, "pdf"),
 			Content::Text { ext, .. } => (input.bytes.to_vec(), ext.as_str()),
