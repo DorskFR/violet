@@ -1199,3 +1199,36 @@ async fn secrets_never_reach_the_logs() {
 		assert!(!logs.contains(secret), "{secret} in the logs:\n{logs}");
 	}
 }
+
+#[tokio::test]
+async fn one_address_asking_for_passkeys_does_not_keep_the_others_out() {
+	let api = Api::new(Some(AuthConfig {
+		trusted_proxies: vec!["10.0.0.0/8".parse().unwrap()],
+		..config(LoginMode::Required)
+	}))
+	.await;
+	api.add_user("sam", Role::Member);
+	api.add_passkey("sam", "phone", 1);
+	let start = async |body: Value, client: &str| {
+		api.call(
+			"POST",
+			"/api/auth/passkey/start",
+			body,
+			As::Forwarded("10.1.2.3", client),
+		)
+		.await
+		.status
+	};
+	let mut refused = 0;
+	for _ in 0..1000 {
+		if start(json!({}), "203.0.113.7").await == StatusCode::TOO_MANY_REQUESTS {
+			refused += 1;
+		}
+	}
+	assert!(refused > 900, "{refused}");
+	assert_eq!(start(json!({}), "203.0.113.8").await, StatusCode::OK);
+	assert_eq!(
+		start(json!({"name": "sam"}), "203.0.113.8").await,
+		StatusCode::OK
+	);
+}

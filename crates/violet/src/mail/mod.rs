@@ -6,18 +6,19 @@ pub mod config;
 pub mod imap;
 pub mod kind;
 pub mod mime;
+pub mod reach;
 
-use std::path::Path;
 use std::sync::Arc;
 
 use serde::Serialize;
-use uuid::Uuid;
-use violet_core::{MailHint, MailRecord, MailSource, MailStatus, ProcessedMail, hash};
+use violet_core::{MailHint, MailRecord, MailSource, MailStatus, ProcessedMail};
 
 pub use config::{MailAction, Options, Rule, Scope, Security};
 use imap::{Criteria, Session};
+pub use reach::Reach;
 
 use crate::app::blocking;
+use crate::delivery::Delivery;
 use crate::{App, Error, Result};
 
 pub const RETIRED_CONFIG_ENV: &str = "VIOLET_MAIL_CONFIG";
@@ -55,6 +56,8 @@ pub struct Mailbox {
 	/// The mailboxes of the same owner, this one included: a mail one of them took is not
 	/// taken again from another.
 	pub siblings: Vec<String>,
+	/// Where its host may be.
+	pub reach: Reach,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -244,38 +247,36 @@ async fn mark(session: &mut Session, uid: u32, action: &MailAction) -> anyhow::R
 	}
 }
 
-/// Writes the files into the inbox (each through a hidden temporary file and a rename) and
-/// records the mail with their provenance.
-fn deliver(
+/// Puts the files into the inbox and records the mail with their provenance: all of them, or
+/// none when one cannot be written. The watcher may take a file as soon as it has its name, so
+/// where it came from and whose it is are recorded before that.
+pub(crate) fn deliver(
 	app: &App,
 	row: &MailRecord,
 	files: Vec<mime::Picked>,
 	hint: &MailHint,
 	owner: Option<&str>,
 ) -> Result<i64> {
-	let inbox = app.library.inbox();
+	let mut delivery = Delivery::new(app);
 	let mut hints = Vec::with_capacity(files.len());
-	for file in files {
-		let temp = inbox.join(format!(".mail-{}.part", Uuid::new_v4().simple()));
-		let written = std::fs::write(&temp, &file.bytes)
-			.and_then(|()| std::fs::File::open(&temp)?.sync_all())
-			.map_err(violet_core::Error::from)
-			.and_then(|()| app.library.into_inbox(&temp, Path::new(&file.name)));
-		if let Err(error) = written {
-			let _ = std::fs::remove_file(&temp);
-			return Err(Error::Internal(format!(
-				"cannot write {} to the inbox: {error}",
-				file.name
-			)));
-		}
-		hints.push((hash::sha256(&file.bytes), hint.clone()));
+	for file in &files {
+		hints.push((delivery.write(&file.name, &file.bytes)?, hint.clone()));
 	}
-	let mut index = app.index();
-	let id = index.mail_record(row, &hints)?;
-	if let Some(owner) = owner {
-		for (sha256, _) in &hints {
-			index.set_uploader(sha256, owner)?;
+	let id = {
+		let mut index = app.index();
+		let id = index.mail_record(row, &hints)?;
+		if let Some(owner) = owner {
+			for (sha256, _) in &hints {
+				index.set_uploader(sha256, owner)?;
+			}
 		}
+		id
+	};
+	if let Err(error) = delivery.place() {
+		for (sha256, _) in &hints {
+			app.index().forget_file(sha256)?;
+		}
+		return Err(error);
 	}
 	Ok(id)
 }

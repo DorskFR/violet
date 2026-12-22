@@ -257,6 +257,9 @@ impl Server {
 			if let Some(connectors) = app.connectors() {
 				connectors.pause();
 			}
+			if let Err(error) = watcher::put_back(app) {
+				tracing::error!(%error, "the running job could not be put back in the queue");
+			}
 			tracing::info!(
 				user = name,
 				"library closed: its user is gone, its folder stays"

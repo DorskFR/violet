@@ -119,6 +119,7 @@ export class MockAuth {
 	mode: LoginMode;
 	private users: MockUser[] = [];
 	private configured = false;
+	private left = ['robin'];
 	private sessions = new Map<string, MockSession>();
 	private ceremonies = new Map<string, Ceremony>();
 	private failures = new Map<string, number>();
@@ -289,6 +290,10 @@ export class MockAuth {
 		const user = this.users.find((u) => u.name === name);
 		if (!user) throw new MockError(404, 'no such user');
 		return user;
+	}
+
+	private has(name: string): boolean {
+		return this.users.some((u) => u.name.toLowerCase() === name.toLowerCase());
 	}
 
 	private admin(me: Me | null): Me {
@@ -557,6 +562,7 @@ export class MockAuth {
 			if (method === 'GET' && !a) {
 				const users: Users = {
 					configured: this.configured,
+					left_libraries: this.left.filter((name) => !this.has(name)),
 					users: this.users.map((u) => ({
 						name: u.name,
 						role: u.role,
@@ -572,7 +578,13 @@ export class MockAuth {
 				const role = str(body, 'role') as Role;
 				const password = (body as { password?: unknown }).password;
 				if (!name) throw new MockError(400, 'name is required');
-				if (this.users.some((u) => u.name === name)) throw new MockError(409, 'user exists');
+				if (this.has(name)) throw new MockError(409, 'user exists');
+				if (
+					this.left.includes(name.toLowerCase()) &&
+					(body as { keep_library?: unknown }).keep_library !== true
+				) {
+					throw new MockError(409, `the library of a removed user named ${name} is still there`);
+				}
 				if (password !== undefined) checkPassword(str(body, 'password'), name);
 				const entry = this.change(by, '.users.json', `Added the user ${name}`, () => {
 					this.users.push({
@@ -603,6 +615,7 @@ export class MockAuth {
 				const entry = this.change(by, '.users.json', `Removed the user ${a}`, () => {
 					this.users = this.users.filter((u) => u !== user);
 				});
+				this.left.push(user.name.toLowerCase());
 				return { status: 200, body: { entry } };
 			}
 			if (method === 'PUT' && b === 'password') {

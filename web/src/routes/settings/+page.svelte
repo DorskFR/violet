@@ -3,6 +3,7 @@
 		Badge,
 		Button,
 		Callout,
+		Checkbox,
 		ConfirmModal,
 		CopyButton,
 		EmptyState,
@@ -60,6 +61,10 @@
 	let userConfirm = $state('');
 	let userBusy = $state(false);
 	let userFailure = $state('');
+	let userKeepsLibrary = $state(false);
+	const leftLibrary = $derived(
+		!editing && !!users?.left_libraries.includes(userName.trim().toLowerCase()),
+	);
 
 	let resetting = $state<User | null>(null);
 	let resetOpen = $state(false);
@@ -115,6 +120,7 @@
 		userRole = user?.role ?? 'member';
 		userPassword = '';
 		userConfirm = '';
+		userKeepsLibrary = false;
 		userFailure = '';
 		userOpen = true;
 	}
@@ -123,6 +129,10 @@
 		const name = userName.trim();
 		if (!editing && !name) {
 			userFailure = m.settings_user_name_missing();
+			return;
+		}
+		if (leftLibrary && !userKeepsLibrary) {
+			userFailure = m.settings_left_library_unconfirmed({ name });
 			return;
 		}
 		if (!editing) {
@@ -141,6 +151,7 @@
 						name,
 						role: userRole,
 						password: userPassword,
+						...(leftLibrary ? { keep_library: true } : {}),
 					});
 			userOpen = false;
 			done(
@@ -397,6 +408,15 @@
 				<Field label={m.settings_name()} for="{uid}-name">
 					<Input id="{uid}-name" bind:value={userName} autocomplete="off" />
 				</Field>
+				{#if leftLibrary}
+					<Callout tone="warn" title={m.settings_left_library_title({ name: userName.trim() })}>
+						{m.settings_left_library_body()}
+					</Callout>
+					<Checkbox
+						label={m.settings_left_library_confirm({ name: userName.trim() })}
+						bind:checked={userKeepsLibrary}
+					/>
+				{/if}
 			{/if}
 			<Field label={m.settings_role()} for="{uid}-role" hint={m.settings_role_hint()}>
 				<Select id="{uid}-role" bind:value={userRole} options={ROLES} />

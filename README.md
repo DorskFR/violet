@@ -62,6 +62,7 @@ Open http://localhost:8080. Filed documents appear within seconds per text page;
 | `VIOLET_PUBLIC_URL` | unset | Origin the browser uses, e.g. `https://violet.example` (https unless `localhost`); required unless `VIOLET_LOGIN` is `off` (passkeys are bound to it) |
 | `VIOLET_SETUP_TOKEN` | generated | Token that creates the first admin; without it violet writes one to `.setup-token` at the root, printed by `violet setup-token` |
 | `VIOLET_TRUSTED_PROXIES` | unset | Addresses or CIDR blocks whose `X-Forwarded-For` is believed for the login rate limit |
+| `VIOLET_MAIL_NETWORKS` | unset | Addresses or CIDR blocks besides the internet where the mail servers of members may be; those of admins may be anywhere |
 | `VIOLET_FEEDBACK_URL` | unset | Endpoint the UI's feedback panel sends reports to; unset hides the panel |
 
 Library layout: [crates/violet-core/src/library.rs](crates/violet-core/src/library.rs). HTTP API: [docs/api.md](docs/api.md). Scanning from SANE scanners: [docs/scanning.md](docs/scanning.md).

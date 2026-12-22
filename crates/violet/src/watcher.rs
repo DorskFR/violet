@@ -54,6 +54,20 @@ fn ignored(name: &str) -> bool {
 			.is_some_and(|(_, ext)| TEMP_EXTENSIONS.contains(&ext))
 }
 
+/// `name` for a file that enters the inbox finished: without the endings of a temporary file,
+/// which the watcher would skip for ever.
+pub fn finished_name(name: &str) -> String {
+	let mut name = name.trim().trim_start_matches('.');
+	while ignored(name) {
+		name = match name.strip_suffix('~') {
+			Some(rest) => rest,
+			None => name.rsplit_once('.').map_or("", |(stem, _)| stem),
+		}
+		.trim_end();
+	}
+	name.to_string()
+}
+
 /// Files in `inbox/` and its folders, as paths relative to it, without hidden and temporary
 /// ones.
 pub fn inbox_files(library: &Library) -> Vec<(PathBuf, fs::Metadata)> {
@@ -238,10 +252,24 @@ pub async fn watch(app: Arc<App>, settings: Settings) {
 	}
 }
 
-/// Puts jobs that a dead process left running back in the queue.
+/// Puts jobs that a dead process left running back in the queue, except one that keeps
+/// stopping the process.
 pub fn recover(app: &App) -> Result<usize> {
 	let index = app.index();
-	Ok(JobQueue::new(index.connection())?.recover()?)
+	let (pending, given_up) = JobQueue::new(index.connection())?.recover()?;
+	if given_up > 0 {
+		tracing::error!(
+			given_up,
+			"a file stopped violet several times and is not read again"
+		);
+	}
+	Ok(pending)
+}
+
+/// Puts the job that runs back in the queue, for a stop on purpose.
+pub fn put_back(app: &App) -> Result<usize> {
+	let index = app.index();
+	Ok(JobQueue::new(index.connection())?.put_back()?)
 }
 
 fn claim(app: &App) -> Result<Option<Job>> {
@@ -306,6 +334,33 @@ pub async fn work(app: Arc<App>) {
 		tokio::select! {
 			() = app.wake_worker.notified() => {}
 			() = tokio::time::sleep(IDLE_POLL) => {}
+		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn a_finished_name_is_one_the_watcher_takes() {
+		for (given, expected) in [
+			("scan.pdf", "scan.pdf"),
+			("scan.TMP", "scan"),
+			("Statement.pdf.download", "Statement.pdf"),
+			("contract.pdf~", "contract.pdf"),
+			("a.pdf.part.tmp~~", "a.pdf"),
+			("notes (1).pdf .crdownload", "notes (1).pdf"),
+			(".hidden.pdf", "hidden.pdf"),
+			("my.tmp.pdf", "my.tmp.pdf"),
+			("tmp", "tmp"),
+			(".tmp", "tmp"),
+			("~", ""),
+			("", ""),
+		] {
+			let name = finished_name(given);
+			assert_eq!(name, expected, "{given}");
+			assert!(name.is_empty() || !ignored(&name), "{given}");
 		}
 	}
 }

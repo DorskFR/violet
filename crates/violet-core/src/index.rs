@@ -987,6 +987,15 @@ impl Index {
 		Ok(())
 	}
 
+	/// Forgets where a file with this content came from and who put it in the inbox.
+	pub fn forget_file(&self, sha256: &str) -> crate::Result<()> {
+		self.conn
+			.execute("DELETE FROM mail_files WHERE sha256 = ?1", [sha256])?;
+		self.conn
+			.execute("DELETE FROM connector_files WHERE sha256 = ?1", [sha256])?;
+		Ok(())
+	}
+
 	/// Who put a file with this content in the inbox, when known.
 	pub fn uploader(&self, sha256: &str) -> crate::Result<Option<String>> {
 		Ok(self
