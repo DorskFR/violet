@@ -121,7 +121,7 @@
 		aspect-ratio: 210 / 297;
 		background: var(--bg-elevated);
 		border: 1px solid var(--border);
-		border-radius: var(--radius-sm);
+		border-radius: var(--r-sm);
 		overflow: hidden;
 	}
 	.paper.loaded {
@@ -135,7 +135,7 @@
 	.text {
 		position: relative;
 		background: var(--bg-elevated);
-		border-radius: var(--radius-md);
+		border-radius: var(--r-md);
 		padding: var(--sp-3) var(--sp-10) var(--sp-3) var(--sp-3);
 	}
 	.text :global(.ocr) {

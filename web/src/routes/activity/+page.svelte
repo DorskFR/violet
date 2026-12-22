@@ -178,7 +178,7 @@
 		place-items: center;
 		inline-size: 1.75rem;
 		block-size: 1.75rem;
-		border-radius: var(--radius-md);
+		border-radius: var(--r-md);
 		background: var(--bg-elevated);
 		color: var(--text-muted);
 	}
