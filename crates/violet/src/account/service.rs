@@ -7,7 +7,8 @@ use violet_core::Session;
 
 use super::types::Me;
 use crate::auth::{LoginMode, User, Via};
-use crate::login::{self};
+use crate::login;
+use crate::users::INVITE_GONE;
 use crate::{App, Error, Result, Server};
 
 pub fn me(app: &App, user: User) -> Result<Me> {
@@ -87,6 +88,25 @@ pub(crate) fn setup_token(server: &Server, token: &str, address: Option<IpAddr>)
 		return Err(Error::Forbidden("the setup token is wrong".into()));
 	}
 	Ok(token.to_string())
+}
+
+/// The account an invite link is for; a wrong or used one counts as a failed sign-in of its
+/// address.
+pub(crate) fn invited(
+	server: &Server,
+	secret: &str,
+	address: Option<IpAddr>,
+) -> Result<crate::auth::Account> {
+	wait(server, None, address)?;
+	let now = server.auth.now();
+	server
+		.auth
+		.users()?
+		.and_then(|users| users.invited(secret, now).cloned())
+		.ok_or_else(|| {
+			server.auth.login.failed(None, address);
+			Error::Forbidden(INVITE_GONE.into())
+		})
 }
 
 pub(crate) fn whole_seconds(at: OffsetDateTime) -> OffsetDateTime {

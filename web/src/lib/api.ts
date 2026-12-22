@@ -345,7 +345,11 @@ export type User = {
 	password: boolean;
 	passkeys: string[];
 	tokens: TokenInfo[];
+	/** When the open invite link of the user stops working. */
+	invited_until: string | null;
 };
+
+export type Invited = { name: string; role: Role };
 
 /** `left_libraries`: names, in lower case, without an account whose library is still there. */
 export type Users = { configured: boolean; users: User[]; left_libraries: string[] };
@@ -612,6 +616,11 @@ export const api = {
 		rememberCsrf(state.user);
 		return state;
 	},
+	invite: (token: string) => request<Invited>('POST', '/api/auth/invite', { token }),
+	inviteStart: (token: string) =>
+		request<RegistrationChallenge>('POST', '/api/auth/invite/start', { token }),
+	inviteFinish: (ceremony: string, credential: RegistrationResponseJSON, token: string) =>
+		signedIn(request<Me>('POST', '/api/auth/invite/finish', { ceremony, credential, token })),
 	setupStart: (name: string, token: string) =>
 		request<RegistrationChallenge>('POST', '/api/auth/setup/start', { name, token }),
 	setupFinish: (ceremony: string, credential: RegistrationResponseJSON, token: string) =>
@@ -651,6 +660,8 @@ export const api = {
 	endSession: (id: string) =>
 		request<void>('DELETE', `/api/account/sessions/${encodeURIComponent(id)}`),
 	users: () => request<Users>('GET', '/api/users'),
+	inviteUser: (name: string) =>
+		request<{ token: string; expires: string; entry: string }>('POST', `${user(name)}/invite`, {}),
 	addUser: (body: { name: string; role: Role; password?: string; keep_library?: boolean }) =>
 		request<{ entry: string }>('POST', '/api/users', body),
 	updateUser: (name: string, patch: { role: Role }) =>

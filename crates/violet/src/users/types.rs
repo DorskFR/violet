@@ -19,6 +19,9 @@ pub struct UserView {
 	pub password: bool,
 	pub passkeys: Vec<String>,
 	pub tokens: Vec<TokenView>,
+	/// When the open invite link of the user stops working.
+	#[serde(with = "time::serde::rfc3339::option")]
+	pub invited_until: Option<OffsetDateTime>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -43,6 +46,7 @@ impl From<&Account> for UserView {
 			name: account.name.clone(),
 			role: account.role,
 			password: account.password.is_some(),
+			invited_until: account.invite.as_ref().map(|invite| invite.expires),
 			passkeys: account
 				.passkeys
 				.iter()

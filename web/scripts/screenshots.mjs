@@ -131,6 +131,40 @@ const SCREENS = [
 	{ name: 'account', path: '/account', before: signIn },
 	{ name: 'settings', path: '/settings', before: signIn },
 	{
+		name: 'settings-user-invite',
+		path: '/settings',
+		before: signIn,
+		prepare: async (page) => {
+			await page.getByRole('button', { name: 'Add user' }).click();
+			const form = page.getByRole('dialog');
+			await form.getByLabel('Name', { exact: true }).fill('lee');
+			await form.getByRole('button', { name: 'Add user' }).click();
+			await page.locator('.secret').waitFor();
+		},
+	},
+	{
+		name: 'invite',
+		before: async (page) => {
+			await signIn(page);
+			const token = await page.evaluate(async () => {
+				const me = await (await fetch('/api/me')).json();
+				const send = async (path, body) =>
+					(
+						await fetch(path, {
+							method: 'POST',
+							headers: { 'content-type': 'application/json', 'x-csrf-token': me.csrf },
+							body: JSON.stringify(body),
+						})
+					).json();
+				await send('/api/users', { name: 'lee', role: 'member' });
+				const { token } = await send('/api/users/lee/invite', {});
+				await send('/api/auth/logout', {});
+				return token;
+			});
+			return `/invite#${token}`;
+		},
+	},
+	{
 		name: 'settings-user-returns',
 		path: '/settings',
 		before: signIn,
@@ -229,8 +263,8 @@ try {
 					const path = screen.document
 						? `/documents/${await firstDocument(page, screen.document)}`
 						: screen.path;
-					await screen.before?.(page);
-					await page.goto(new URL(path, values.url).href);
+					const made = await screen.before?.(page);
+					await page.goto(new URL(path ?? made, values.url).href);
 					await page.waitForLoadState('networkidle');
 					await screen.prepare?.(page);
 					await page.waitForLoadState('networkidle');

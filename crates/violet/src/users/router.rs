@@ -17,6 +17,10 @@ pub fn router() -> Router<Arc<Server>> {
 		.route("/users", get(list_users).post(add_user))
 		.route("/users/{name}", patch(update_user).delete(remove_user))
 		.route("/users/{name}/password", put(reset_password))
+		.route(
+			"/users/{name}/invite",
+			post(invite_user).delete(withdraw_invite),
+		)
 		.route("/users/{name}/tokens", post(add_token))
 		.route("/users/{name}/tokens/{token}", remove(revoke_token))
 }
@@ -214,6 +218,43 @@ async fn revoke_token(
 	let entry = blocking(&app, move |app| {
 		let check = |users: &crate::auth::Users| keeps_admin(app, &credentials, users);
 		users::revoke_token(app, &user, &check, &name, &token)
+	})
+	.await?;
+	Ok(Json(json!({ "entry": entry.id })))
+}
+
+/// The link is `/invite#<token>` at the address of violet.
+async fn invite_user(
+	Extension(app): Tenant,
+	Extension(user): Extension<User>,
+	Extension(credentials): Extension<Credentials>,
+	Path(name): Path<String>,
+) -> Result<Json<serde_json::Value>> {
+	admin(&user)?;
+	app.auth.passkeys()?;
+	let (secret, expires, entry) = blocking(&app, move |app| {
+		let check = |users: &crate::auth::Users| keeps_admin(app, &credentials, users);
+		users::invite(app, &user, &check, &name)
+	})
+	.await?;
+	let expires = expires
+		.format(&time::format_description::well_known::Rfc3339)
+		.map_err(|error| Error::Internal(error.to_string()))?;
+	Ok(Json(
+		json!({ "token": secret, "expires": expires, "entry": entry.id }),
+	))
+}
+
+async fn withdraw_invite(
+	Extension(app): Tenant,
+	Extension(user): Extension<User>,
+	Extension(credentials): Extension<Credentials>,
+	Path(name): Path<String>,
+) -> Result<Json<serde_json::Value>> {
+	admin(&user)?;
+	let entry = blocking(&app, move |app| {
+		let check = |users: &crate::auth::Users| keeps_admin(app, &credentials, users);
+		users::withdraw_invite(app, &user, &check, &name)
 	})
 	.await?;
 	Ok(Json(json!({ "entry": entry.id })))

@@ -28,6 +28,11 @@ export function expiryFromDate(date: string): string | undefined {
 	return end.toISOString();
 }
 
+/** The part after `#` stays in the browser: it is not sent when the page opens. */
+export function inviteLink(origin: string, token: string): string {
+	return `${origin}/invite#${token}`;
+}
+
 export function isExpired(token: TokenInfo, now: Date = new Date()): boolean {
 	return token.expires !== null && new Date(token.expires).getTime() <= now.getTime();
 }

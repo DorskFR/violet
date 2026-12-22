@@ -22,6 +22,7 @@ type MockUser = {
 	password: string | null;
 	passkeys: MockPasskey[];
 	tokens: TokenInfo[];
+	invite?: { token: string; expires: string };
 };
 
 type MockSession = {
@@ -302,6 +303,40 @@ export class MockAuth {
 		return me;
 	}
 
+	private enrol(user: MockUser, name: string): Answer {
+		const challenge = random(32);
+		const ceremony = random(16);
+		this.ceremonies.set(ceremony, { user: user.name, challenge, kind: 'create', name });
+		return {
+			status: 200,
+			body: {
+				ceremony,
+				options: {
+					publicKey: {
+						rp: { id: 'localhost', name: 'violet' },
+						user: {
+							id: Buffer.from(user.name).toString('base64url'),
+							name: user.name,
+							displayName: user.name,
+						},
+						challenge,
+						pubKeyCredParams: [
+							{ type: 'public-key', alg: -7 },
+							{ type: 'public-key', alg: -257 },
+						],
+						timeout: 60000,
+						attestation: 'none',
+						authenticatorSelection: {
+							residentKey: 'preferred',
+							userVerification: 'required',
+						},
+						excludeCredentials: user.passkeys.map((p) => ({ type: 'public-key', id: p.id })),
+					},
+				},
+			},
+		};
+	}
+
 	private failed(name: string) {
 		this.failures.set(name, (this.failures.get(name) ?? 0) + 1);
 	}
@@ -331,6 +366,32 @@ export class MockAuth {
 					this.configured = true;
 				});
 				return this.open(user, 'password', headers);
+			}
+			if (method === 'POST' && a === 'invite') {
+				const token = str(body, 'token');
+				const user = this.users.find((u) => u.invite && u.invite.token === token);
+				if (!user) {
+					throw new MockError(
+						403,
+						'this invite link does not work any more: ask an admin for a new one',
+					);
+				}
+				if (!b) return { status: 200, body: { name: user.name, role: user.role } };
+				if (b === 'start') return this.enrol(user, 'invited');
+				if (b === 'finish') {
+					const id = (body as { credential?: { id?: string } }).credential?.id;
+					if (!id) throw new MockError(400, 'the passkey answer is not a credential');
+					this.change(
+						this.meOf(user, null),
+						'.users.json',
+						`${user.name} accepted the invite`,
+						() => {
+							user.invite = undefined;
+							user.passkeys.push({ name: 'this device', created: this.now().toISOString(), id });
+						},
+					);
+					return this.open(user, 'passkey', headers);
+				}
 			}
 			if (method === 'POST' && a === 'login') {
 				const name = str(body, 'name');
@@ -439,37 +500,7 @@ export class MockAuth {
 					if (user.passkeys.some((p) => p.name === name)) {
 						throw new MockError(409, 'a passkey already has this name');
 					}
-					const challenge = random(32);
-					const ceremony = random(16);
-					this.ceremonies.set(ceremony, { user: user.name, challenge, kind: 'create', name });
-					return {
-						status: 200,
-						body: {
-							ceremony,
-							options: {
-								publicKey: {
-									rp: { id: 'localhost', name: 'violet' },
-									user: {
-										id: Buffer.from(user.name).toString('base64url'),
-										name: user.name,
-										displayName: user.name,
-									},
-									challenge,
-									pubKeyCredParams: [
-										{ type: 'public-key', alg: -7 },
-										{ type: 'public-key', alg: -257 },
-									],
-									timeout: 60000,
-									attestation: 'none',
-									authenticatorSelection: {
-										residentKey: 'preferred',
-										userVerification: 'required',
-									},
-									excludeCredentials: user.passkeys.map((p) => ({ type: 'public-key', id: p.id })),
-								},
-							},
-						},
-					};
+					return this.enrol(user, name);
 				}
 				if (method === 'POST' && b === 'finish') {
 					const ceremony = this.ceremonies.get(str(body, 'ceremony'));
@@ -569,6 +600,7 @@ export class MockAuth {
 						password: u.password !== null,
 						passkeys: u.passkeys.map((p) => p.name),
 						tokens: u.tokens,
+						invited_until: u.invite?.expires ?? null,
 					})),
 				};
 				return { status: 200, body: users };
@@ -617,6 +649,19 @@ export class MockAuth {
 				});
 				this.left.push(user.name.toLowerCase());
 				return { status: 200, body: { entry } };
+			}
+			if (method === 'POST' && b === 'invite') {
+				if (user.password !== null || user.passkeys.length > 0) {
+					throw new MockError(409, `${a} can sign in already`);
+				}
+				const invite = {
+					token: random(32),
+					expires: new Date(this.now().getTime() + 7 * 86400_000).toISOString(),
+				};
+				const entry = this.change(by, '.users.json', `Invited ${a}`, () => {
+					user.invite = invite;
+				});
+				return { status: 200, body: { ...invite, entry } };
 			}
 			if (method === 'PUT' && b === 'password') {
 				if (user.name === by.name) {

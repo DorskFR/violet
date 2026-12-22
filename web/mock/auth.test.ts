@@ -208,6 +208,19 @@ describe('mock accounts', () => {
 		expect(call('POST', 'users', { ...sam, keep_library: true }, headers).status).toBe(200);
 	});
 
+	it('lets an invited user in once', () => {
+		const { call, login } = setup();
+		const { headers } = login();
+		call('POST', 'users', { name: 'lee', role: 'member' }, headers);
+		const { token } = call('POST', 'users/lee/invite', {}, headers).body as { token: string };
+		fails(() => call('POST', 'users/kim/invite', {}, headers), 409);
+		expect(call('POST', 'auth/invite', { token }).body).toEqual({ name: 'lee', role: 'member' });
+		const started = call('POST', 'auth/invite/start', { token }).body as { ceremony: string };
+		const finish = { token, ceremony: started.ceremony, credential: { id: 'bmV3' } };
+		expect((call('POST', 'auth/invite/finish', finish).body as Me).name).toBe('lee');
+		fails(() => call('POST', 'auth/invite', { token }), 403);
+	});
+
 	it('undoes a users change through the journal', () => {
 		const { store, call, login } = setup();
 		const out = call('DELETE', 'users/sam', null, login().headers);

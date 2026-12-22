@@ -34,7 +34,7 @@ pub const SETUP_TOKEN_FILE: &str = ".setup-token";
 pub const RP_NAME: &str = "violet";
 pub const TOKEN_PREFIX: &str = "vt_";
 pub const AGENT: &str = "agent";
-const USER_ACTOR: &str = "user";
+pub(crate) const USER_ACTOR: &str = "user";
 const MAX_NAME: usize = 64;
 const PASSWORD_PREFIX: &str = "password:";
 const PASSKEY_PREFIX: &str = "passkey:";
@@ -131,6 +131,16 @@ pub struct StoredPasskey {
 	pub credential: Passkey,
 }
 
+/// What lets a new user add their first passkey, once.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Invite {
+	/// Hex SHA-256 of the secret in the link.
+	pub sha256: String,
+	#[serde(with = "time::serde::rfc3339")]
+	pub expires: OffsetDateTime,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Account {
@@ -143,6 +153,9 @@ pub struct Account {
 	pub passkeys: Vec<StoredPasskey>,
 	#[serde(default)]
 	pub tokens: Vec<Token>,
+	/// Only while the account has no password and no passkey.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub invite: Option<Invite>,
 }
 
 impl Account {
@@ -322,6 +335,18 @@ impl Users {
 		self.users
 			.iter_mut()
 			.find(|account| same(&account.name, name))
+	}
+
+	/// The account an invite link is for, while it can be used.
+	pub fn invited(&self, secret: &str, now: OffsetDateTime) -> Option<&Account> {
+		let sha256 = hash::sha256(secret.as_bytes());
+		self.users.iter().find(|account| {
+			!account.has_credential()
+				&& account.invite.as_ref().is_some_and(|invite| {
+					invite.expires > now
+						&& login::equal(invite.sha256.as_bytes(), sha256.as_bytes())
+				})
+		})
 	}
 
 	fn by_token(&self, secret: &str) -> Option<(&Account, &Token)> {

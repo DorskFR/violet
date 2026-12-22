@@ -36,7 +36,7 @@
 	import { m } from '#lib/paraglide/messages.js';
 	import { session } from '#lib/session.svelte.ts';
 	import { announce } from '#lib/undo';
-	import { expiryFromDate, isAdmin, isExpired } from '#lib/users';
+	import { expiryFromDate, inviteLink, isAdmin, isExpired } from '#lib/users';
 
 	const uid = $props.id();
 
@@ -59,7 +59,14 @@
 	let userRole = $state<Role>('member');
 	let userPassword = $state('');
 	let userConfirm = $state('');
+	let userWithPassword = $state(false);
 	let userBusy = $state(false);
+	const canInvite = $derived(session.login?.mode !== 'off');
+	const asksPassword = $derived(!editing && (userWithPassword || !canInvite));
+
+	let inviting = $state<string | null>(null);
+	let inviteOpen = $state(false);
+	let link = $state('');
 	let userFailure = $state('');
 	let userKeepsLibrary = $state(false);
 	const leftLibrary = $derived(
@@ -121,6 +128,7 @@
 		userPassword = '';
 		userConfirm = '';
 		userKeepsLibrary = false;
+		userWithPassword = false;
 		userFailure = '';
 		userOpen = true;
 	}
@@ -135,7 +143,7 @@
 			userFailure = m.settings_left_library_unconfirmed({ name });
 			return;
 		}
-		if (!editing) {
+		if (asksPassword) {
 			const problem = passwordProblem(userPassword, name, userConfirm);
 			if (problem) {
 				userFailure = problem;
@@ -150,9 +158,10 @@
 				: await api.addUser({
 						name,
 						role: userRole,
-						password: userPassword,
+						...(asksPassword ? { password: userPassword } : {}),
 						...(leftLibrary ? { keep_library: true } : {}),
 					});
+			const invites = !editing && !asksPassword;
 			userOpen = false;
 			done(
 				editing
@@ -161,11 +170,29 @@
 				entry,
 			);
 			await load();
+			if (invites) await invite(name);
 		} catch (e) {
 			userFailure = errorMessage(e, m.settings_user_save_failed());
 		} finally {
 			userBusy = false;
 		}
+	}
+
+	async function invite(name: string) {
+		try {
+			const made = await api.inviteUser(name);
+			inviting = name;
+			link = inviteLink(location.origin, made.token);
+			inviteOpen = true;
+			await load();
+		} catch (e) {
+			toasts.error(errorMessage(e, m.settings_invite_failed({ name })));
+		}
+	}
+
+	function closeInvite() {
+		inviteOpen = false;
+		link = '';
 	}
 
 	function openReset(user: User) {
@@ -316,6 +343,8 @@
 									<div class="line">
 										{#if user.password}
 											<Badge size="xs" tone="muted" icon="lock">{m.settings_badge_password()}</Badge>
+										{:else if user.passkeys.length === 0 && user.invited_until && new Date(user.invited_until) > new Date()}
+											<Badge size="xs" tone="muted">{m.settings_badge_invited()}</Badge>
 										{:else if user.passkeys.length === 0}
 											<Badge size="xs" tone="warn">{m.settings_badge_cannot_sign_in()}</Badge>
 										{/if}
@@ -326,6 +355,9 @@
 								{#if user.name === session.me?.name}
 									<Button size="sm" href={resolve('/account')}>{m.settings_your_passkeys()}</Button>
 								{:else}
+									{#if canInvite && !user.password && user.passkeys.length === 0}
+										<Button size="sm" onclick={() => invite(user.name)}>{m.settings_invite_link()}</Button>
+									{/if}
 									<Button size="sm" onclick={() => openReset(user)}>
 										{user.password ? m.settings_reset_password() : m.settings_set_password()}
 									</Button>
@@ -421,7 +453,13 @@
 			<Field label={m.settings_role()} for="{uid}-role" hint={m.settings_role_hint()}>
 				<Select id="{uid}-role" bind:value={userRole} options={ROLES} />
 			</Field>
-			{#if !editing}
+			{#if !editing && canInvite}
+				<Checkbox label={m.settings_with_password()} bind:checked={userWithPassword} />
+				{#if !userWithPassword}
+					<Text as="p" tone="muted" size="sm">{m.settings_invite_hint()}</Text>
+				{/if}
+			{/if}
+			{#if asksPassword}
 				<Field
 					label={m.settings_first_password()}
 					for="{uid}-password"
@@ -453,6 +491,27 @@
 		<Button variant="primary" loading={userBusy} onclick={saveUser}>
 			{editing ? m.settings_save() : m.settings_add_user()}
 		</Button>
+	{/snippet}
+</Modal>
+
+<Modal
+	bind:open={inviteOpen}
+	onclose={closeInvite}
+	title={m.settings_invite_title({ name: inviting ?? '' })}
+>
+	{#snippet body()}
+		<Stack gap="var(--sp-3)">
+			<Callout tone="warn" title={m.settings_invite_copy_title()}>
+				{m.settings_invite_copy_body({ name: inviting ?? '' })}
+			</Callout>
+			<div class="secret">
+				<Text mono wrap="anywhere" grow>{link}</Text>
+				<CopyButton text={link} label={m.settings_invite_copy()} />
+			</div>
+		</Stack>
+	{/snippet}
+	{#snippet footer()}
+		<Button variant="primary" onclick={closeInvite}>{m.settings_done()}</Button>
 	{/snippet}
 </Modal>
 

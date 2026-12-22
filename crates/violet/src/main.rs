@@ -265,6 +265,11 @@ enum UserCommand {
 	Remove {
 		name: String,
 	},
+	/// Prints the path of a link with which a user without a password or passkey adds their
+	/// first passkey: once, within 7 days.
+	Invite {
+		name: String,
+	},
 	Token {
 		#[command(subcommand)]
 		command: TokenCommand,
@@ -345,6 +350,12 @@ fn user_command(server: &Server, command: UserCommand) -> anyhow::Result<()> {
 			users::set_password(app, &by, check, &name, password, None)?
 		}
 		UserCommand::Remove { name } => users::remove(app, &by, check, &name)?,
+		UserCommand::Invite { name } => {
+			let (secret, _, entry) = users::invite(app, &by, check, &name)?;
+			println!("/invite#{secret}");
+			eprintln!("add it to the address of violet; shown once, works once, for 7 days");
+			entry
+		}
 		UserCommand::Token {
 			command: TokenCommand::Add {
 				user,

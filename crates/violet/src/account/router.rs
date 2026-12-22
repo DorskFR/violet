@@ -20,12 +20,12 @@ use serde_json::{Value, json};
 use violet_core::Session;
 
 use super::service::{
-	at, enabled, live_sessions, may_set_up, me, name_of, own_account, recent_sign_in, session_hash,
-	setup_token, wait, whole_seconds,
+	at, enabled, invited, live_sessions, may_set_up, me, name_of, own_account, recent_sign_in,
+	session_hash, setup_token, wait, whole_seconds,
 };
 use super::types::{
-	AddFinish, AuthState, Credentials, Finish, MaybeNamed, Me, Named, PasswordChange, SessionView,
-	SetUp, SetUpFinish,
+	AddFinish, AuthState, Credentials, Finish, InviteToken, Invited, MaybeNamed, Me, Named,
+	PasswordChange, SessionView, SetUp, SetUpFinish,
 };
 use crate::auth::{
 	LoginMode, StoredPasskey, User, Via, passkey_credential, password_credential, session_cookie,
@@ -45,6 +45,9 @@ pub fn router(server: Arc<Server>) -> Router<Arc<Server>> {
 		.route("/auth", get(state))
 		.route("/auth/setup/start", post(setup_start))
 		.route("/auth/setup/finish", post(setup_finish))
+		.route("/auth/invite", post(invite_view))
+		.route("/auth/invite/start", post(invite_start))
+		.route("/auth/invite/finish", post(invite_finish))
 		.route("/auth/login", post(sign_in))
 		.route("/auth/passkey/start", post(passkey_start))
 		.route("/auth/passkey/autofill", post(passkey_autofill))
@@ -309,6 +312,84 @@ async fn setup_finish(
 	})
 	.await?;
 	open(&server, &headers, owner, session).await
+}
+
+async fn invite_view(
+	State(server): ServerState,
+	Peer(peer): Peer,
+	headers: HeaderMap,
+	JsonBody(body): JsonBody<InviteToken>,
+) -> Result<Json<Invited>> {
+	enabled(&server)?;
+	from_a_page(&headers)?;
+	let account = invited(&server, &body.token, client(&server, &headers, peer))?;
+	Ok(Json(Invited {
+		name: account.name,
+		role: account.role,
+	}))
+}
+
+async fn invite_start(
+	State(server): ServerState,
+	Peer(peer): Peer,
+	headers: HeaderMap,
+	JsonBody(body): JsonBody<InviteToken>,
+) -> Result<Json<RegistrationChallenge>> {
+	enabled(&server)?;
+	from_a_page(&headers)?;
+	let kagi = server.auth.passkeys()?;
+	let address = client(&server, &headers, peer);
+	let name = invited(&server, &body.token, address)?.name;
+	let account = kagi::Account {
+		user: name.clone(),
+		name: &name,
+		display_name: &name,
+	};
+	let proof = Proof::Grant {
+		grant: "invite".into(),
+	};
+	Ok(Json(
+		kagi.start_registration(&Store::new(&server), account, proof, &body.token, address)
+			.await
+			.map_err(refused)?,
+	))
+}
+
+async fn invite_finish(
+	State(server): ServerState,
+	Peer(peer): Peer,
+	headers: HeaderMap,
+	JsonBody(body): JsonBody<SetUpFinish>,
+) -> Result<Response> {
+	enabled(&server)?;
+	from_a_page(&headers)?;
+	let kagi = server.auth.passkeys()?;
+	let name = invited(&server, &body.token, client(&server, &headers, peer))?.name;
+	let credential = creation(body.credential)?;
+	let enrolment = kagi
+		.finish_enrolment(
+			&Store::new(&server),
+			&body.ceremony,
+			&body.token,
+			&credential,
+		)
+		.await
+		.map_err(|error| {
+			tracing::info!(%error, "passkey of an invited user refused");
+			refused(error)
+		})?;
+	let session = passkey_credential(enrolment.passkey.cred_id());
+	let stored = StoredPasskey {
+		name: login::free_label(&label(&headers), |_| false),
+		created: whole_seconds(server.auth.now()),
+		credential: enrolment.passkey,
+	};
+	let owner = name.clone();
+	blocking(&server, move |server| {
+		users::accept_invite(server.tenant(&owner)?.as_ref(), &body.token, &owner, stored)
+	})
+	.await?;
+	open(&server, &headers, name, session).await
 }
 
 async fn passkey_start(

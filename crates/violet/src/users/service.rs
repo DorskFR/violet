@@ -5,14 +5,15 @@ use std::io::ErrorKind;
 use std::path::Path;
 
 use serde::Serialize;
-use time::OffsetDateTime;
-use violet_core::{ConnectorStore, Entry};
+use time::{Duration, OffsetDateTime};
+use violet_core::{ConnectorStore, Entry, hash};
 
 use super::types::UserView;
 use crate::auth::{
-	Account, Actor, Role, Scope, StoredPasskey, Token, USERS_FILE, User, Users, new_token,
-	valid_label, valid_name, valid_user,
+	Account, Actor, Invite, Role, Scope, StoredPasskey, Token, USER_ACTOR, USERS_FILE, User, Users,
+	new_token, valid_label, valid_name, valid_user,
 };
+use crate::login;
 use crate::migrate::USERS_DIR;
 use crate::{App, Error, Result, change};
 
@@ -20,6 +21,9 @@ use crate::{App, Error, Result, change};
 pub type Check<'a> = &'a dyn Fn(&Users) -> Result<()>;
 
 pub const NO_CHECK: Check<'static> = &|_| Ok(());
+
+const INVITE_LIFE: Duration = Duration::days(7);
+pub const INVITE_GONE: &str = "this invite link does not work any more: ask an admin for a new one";
 
 pub const LAST_WAY_IN: &str =
 	"this is your last way to sign in: set a password or add another passkey first";
@@ -162,6 +166,7 @@ pub fn add(
 			password,
 			passkeys: Vec::new(),
 			tokens: Vec::new(),
+			invite: None,
 		});
 		Ok(())
 	})
@@ -180,6 +185,7 @@ pub fn set_up(app: &App, by: &User, name: &str, passkey: StoredPasskey) -> Resul
 			Some(account) => {
 				account.role = Role::Admin;
 				account.passkeys.push(passkey);
+				account.invite = None;
 			}
 			None => users.users.push(Account {
 				name: name.to_string(),
@@ -187,6 +193,7 @@ pub fn set_up(app: &App, by: &User, name: &str, passkey: StoredPasskey) -> Resul
 				password: None,
 				passkeys: vec![passkey],
 				tokens: Vec::new(),
+				invite: None,
 			}),
 		}
 		Ok(())
@@ -245,6 +252,68 @@ pub fn set_password(
 			return Err(Error::Conflict("the password changed meanwhile".into()));
 		}
 		account.password = Some(phc);
+		account.invite = None;
+		Ok(())
+	})
+}
+
+/// Makes the one invite link of `name`, in place of an earlier one. Returns its secret, which is
+/// not kept anywhere, and when it stops working.
+pub fn invite(
+	app: &App,
+	by: &User,
+	check: Check,
+	name: &str,
+) -> Result<(String, OffsetDateTime, Entry)> {
+	let secret = login::random_hex();
+	let expires = app.now().replace_nanosecond(0).unwrap_or(app.now()) + INVITE_LIFE;
+	let invite = Invite {
+		sha256: hash::sha256(secret.as_bytes()),
+		expires,
+	};
+	let summary = format!("Invited {name}");
+	let entry = edit_users(app, &by.actor(), check, summary, |users| {
+		let account = account(users, name)?;
+		if account.has_credential() {
+			return Err(Error::Conflict(format!("{name} can sign in already")));
+		}
+		account.invite = Some(invite);
+		Ok(())
+	})?;
+	Ok((secret, expires, entry))
+}
+
+pub fn withdraw_invite(app: &App, by: &User, check: Check, name: &str) -> Result<Entry> {
+	let summary = format!("Withdrew the invite of {name}");
+	edit_users(app, &by.actor(), check, summary, |users| {
+		account(users, name)?
+			.invite
+			.take()
+			.map(drop)
+			.ok_or_else(|| Error::NotFound(format!("an invite of {name}")))
+	})
+}
+
+/// Uses up the invite link with `secret`: its user gets their first passkey.
+pub fn accept_invite(app: &App, secret: &str, name: &str, passkey: StoredPasskey) -> Result<Entry> {
+	valid_label("passkey", &passkey.name)?;
+	let summary = format!("{name} accepted the invite");
+	let actor = Actor {
+		actor: format!("{USER_ACTOR}:{name}"),
+		on_behalf_of: None,
+	};
+	let now = app.now();
+	edit_users(app, &actor, NO_CHECK, summary, |users| {
+		if users
+			.invited(secret, now)
+			.map(|account| account.name.as_str())
+			!= Some(name)
+		{
+			return Err(Error::Forbidden(INVITE_GONE.into()));
+		}
+		let account = account(users, name)?;
+		account.invite = None;
+		account.passkeys.push(passkey);
 		Ok(())
 	})
 }

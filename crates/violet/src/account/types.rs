@@ -108,3 +108,16 @@ pub(crate) struct SessionView {
 	pub(crate) credential: &'static str,
 	pub(crate) current: bool,
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct InviteToken {
+	pub(crate) token: String,
+}
+
+/// Who an invite link is for.
+#[derive(Serialize)]
+pub(crate) struct Invited {
+	pub(crate) name: String,
+	pub(crate) role: Role,
+}

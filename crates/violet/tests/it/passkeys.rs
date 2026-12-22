@@ -1162,3 +1162,144 @@ async fn removing_a_passkey_ends_its_sessions() {
 		StatusCode::NOT_FOUND
 	);
 }
+
+#[tokio::test]
+async fn an_invited_user_adds_a_passkey_once_and_is_signed_in() {
+	let (api, alex, mut phone, _) = with_phones().await;
+	let admin = As::Browser(&alex);
+	let kim = json!({"name": "kim", "role": "member"});
+	assert_eq!(
+		api.call("POST", "/api/users", kim, admin).await.status,
+		StatusCode::OK
+	);
+	let invite = async |name: &str, who: As<'_>| {
+		api.call("POST", &format!("/api/users/{name}/invite"), json!({}), who)
+			.await
+	};
+	assert_eq!(invite("alex", admin).await.status, StatusCode::CONFLICT);
+	assert_eq!(invite("robin", admin).await.status, StatusCode::NOT_FOUND);
+	let first = invite("kim", admin).await;
+	assert_eq!(first.status, StatusCode::OK, "{:?}", first.json());
+	let first = first.json()["token"].as_str().unwrap().to_string();
+	let token = invite("kim", admin).await.json()["token"]
+		.as_str()
+		.unwrap()
+		.to_string();
+	assert!(!api.users_file().to_string().contains(&token));
+
+	let view = async |token: &str| {
+		api.call(
+			"POST",
+			"/api/auth/invite",
+			json!({"token": token}),
+			As::Page,
+		)
+		.await
+	};
+	assert_eq!(
+		view(&first).await.status,
+		StatusCode::FORBIDDEN,
+		"a new link ends the one before it"
+	);
+	assert_eq!(
+		view(&token).await.json(),
+		json!({"name": "kim", "role": "member"})
+	);
+	let accept = async |token: &str, authenticator: &mut Authenticator| {
+		let started = api
+			.call(
+				"POST",
+				"/api/auth/invite/start",
+				json!({"token": token}),
+				As::Page,
+			)
+			.await;
+		if started.status != StatusCode::OK {
+			return started;
+		}
+		let started = started.json();
+		let credential = authenticator.create(&started["options"], &Wire::default());
+		api.call(
+			"POST",
+			"/api/auth/invite/finish",
+			json!({"ceremony": started["ceremony"], "credential": credential, "token": token}),
+			As::Page,
+		)
+		.await
+	};
+	assert_eq!(
+		accept(&token, &mut phone).await.status,
+		StatusCode::CONFLICT,
+		"the passkey of someone else"
+	);
+	let mut kims = Authenticator::new();
+	let accepted = accept(&token, &mut kims).await;
+	let browser = accepted.browser();
+	let me = api.ok("/api/me", As::Browser(&browser)).await;
+	assert_eq!(
+		(&me["name"], &me["role"]),
+		(&json!("kim"), &json!("member"))
+	);
+	assert_eq!(
+		invite("kim", As::Browser(&browser)).await.status,
+		StatusCode::FORBIDDEN,
+		"only admins invite"
+	);
+	assert_eq!(
+		accept(&token, &mut Authenticator::new()).await.status,
+		StatusCode::FORBIDDEN,
+		"used up"
+	);
+	let entry = api.last_entry_of("kim");
+	assert_eq!(
+		(entry.actor.as_str(), entry.summary.as_str()),
+		("user:kim", "kim accepted the invite")
+	);
+	assert_eq!(
+		api.passkey_sign_in("kim", &kims, &Wire::default())
+			.await
+			.status,
+		StatusCode::OK
+	);
+}
+
+#[tokio::test]
+async fn an_invite_ends_after_a_week_with_a_password_or_when_withdrawn() {
+	let (api, alex, ..) = with_phones().await;
+	let admin = As::Browser(&alex);
+	let works = async |token: &Value| {
+		let body = json!({"token": token});
+		api.call("POST", "/api/auth/invite", body, As::Page)
+			.await
+			.status
+			== StatusCode::OK
+	};
+	for name in ["kim", "robin", "lee"] {
+		let body = json!({"name": name, "role": "member"});
+		api.call("POST", "/api/users", body, admin).await;
+	}
+	let invite = async |name: &str| {
+		let uri = format!("/api/users/{name}/invite");
+		api.call("POST", &uri, json!({}), admin).await.json()["token"].clone()
+	};
+	let (kim, robin, lee) = (
+		invite("kim").await,
+		invite("robin").await,
+		invite("lee").await,
+	);
+	assert!(works(&kim).await && works(&robin).await && works(&lee).await);
+	let listed = api.ok("/api/users", admin).await;
+	assert!(listed["users"].to_string().contains("invited_until"));
+	assert!(!listed.to_string().contains("sha256"));
+
+	let withdrawn = api
+		.call("DELETE", "/api/users/kim/invite", json!({}), admin)
+		.await;
+	assert_eq!(withdrawn.status, StatusCode::OK);
+	assert!(!works(&kim).await);
+	api.set_password("robin", "a passphrase of robin");
+	assert!(!works(&robin).await);
+	assert!(works(&lee).await);
+	api.harness.clock.advance(time::Duration::days(7));
+	assert!(!works(&lee).await);
+}

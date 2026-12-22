@@ -63,11 +63,13 @@ Errors are `{"error": "<message>"}` with a 4xx/5xx status; a 429 carries `Retry-
 | GET | `/api/account/sessions` | | `[{id, label, created, last_seen, expires, credential, current}]` |
 | DELETE | `/api/account/sessions/:id` | | 204 |
 | GET | `/api/me` | | `Me` (below) |
-| GET | `/api/users` | | `{configured, left_libraries: [name], users: [{name, role, password, passkeys, tokens: [{name, scope, expires}]}]}` |
+| GET | `/api/users` | | `{configured, left_libraries: [name], users: [{name, role, password, passkeys, tokens: [{name, scope, expires}], invited_until}]}` |
 | POST | `/api/users` | `{name, role, password?, keep_library?}` | `{entry}` |
 | PATCH | `/api/users/:name` | `{role}` | `{entry}` |
 | DELETE | `/api/users/:name` | | `{entry}` |
 | PUT | `/api/users/:name/password` | `{password}` | `{entry}` |
+| POST | `/api/users/:name/invite` | | `{token, expires, entry}`; `token` is shown this once |
+| DELETE | `/api/users/:name/invite` | | `{entry}` |
 | POST | `/api/users/:name/tokens` | `{name, scope, expires?}` | `{token, entry}`; `token` is shown this once |
 | DELETE | `/api/users/:name/tokens/:token` | | `{entry}` |
 
@@ -428,6 +430,14 @@ a prefix of the token's hash), `label` (browser and system from the User-Agent),
 and `current`; `DELETE /api/account/sessions/:id` ends one (204, and clears the cookie when it
 is the current one), 404 for an id that is not one's own.
 
+An invite link is `/invite#<token>` at the address of violet; what follows `#` is not sent to the
+server when the page opens. An admin makes it for a user without a password and passkey (else
+409). It works once, for 7 days, and a new one, a password or `DELETE` ends it.
+`POST /api/auth/invite` `{token}` answers `{name, role}`, `POST /api/auth/invite/start` `{token}`
+the options of a passkey, and `POST /api/auth/invite/finish` `{ceremony, credential, token}` stores
+it as the first of that user and signs them in, as a sign-in does. A link that does not work is a
+403 and counts as a failed sign-in of its address.
+
 `role` is `member` or `admin`; `scope` is what the request may do, the token's scope capped by
 the role (a session has the role's): `read` (GET only, others 403), `write` (documents, uploads,
 undo, connectors and mails, all of one's own library), `admin` (also `/api/users` and
@@ -441,7 +451,8 @@ longer be an admin afterwards (an admin resets their own password under their ac
 `PUT /api/users/:name/password`). Tokens are stored as the SHA-256 of the whole secret;
 `violet user token add <user> <name> [--scope] [--expires]` prints one, `violet user token
 revoke <user> <name>` revokes it, `violet user add <name> [--role] [--password-stdin] [--keep-library]`,
-`violet user password <name>` (the password on standard input), `violet user list|remove`
+`violet user password <name>` (the password on standard input), `violet user invite <name>` (prints the path of an
+invite link), `violet user list|remove`
 manage users. The CLI runs as `VIOLET_USER`, else the OS user, with full access to that user's
 library, which must be a user once there is a users file; without one it works in the library
 of the implicit admin. Removing a user deletes nothing: their folder stays, their connectors
