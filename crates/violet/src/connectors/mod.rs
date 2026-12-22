@@ -24,7 +24,6 @@ use serde::Serialize;
 use time::OffsetDateTime;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
-use uuid::Uuid;
 use violet_core::{
 	Clock, ConnectorAdded, ConnectorHint, ConnectorItem, ConnectorItemRecord, ConnectorItemStatus,
 	ConnectorSource, ConnectorStore, hash,
@@ -35,6 +34,8 @@ pub use schedule::Schedule;
 
 use crate::app::blocking;
 use crate::auth::User;
+use crate::delivery::Delivery;
+use crate::watcher::finished_name;
 use crate::{App, Error, Result};
 
 const RETIRED_CONFIG_ENV: &str = "VIOLET_CONNECTORS_CONFIG";
@@ -1020,17 +1021,17 @@ fn inbox_name(given: &str) -> String {
 		.chars()
 		.filter(|c| !c.is_control())
 		.collect();
-	let name = name.trim().trim_start_matches('.');
+	let name = finished_name(&name);
 	if name.is_empty() {
 		"document".into()
 	} else {
-		name.into()
+		name
 	}
 }
 
-/// Writes the file into the inbox (through a hidden temporary file and a rename) and records
-/// the remote document with its provenance.
-fn deliver(
+/// Puts the file into the inbox and records the remote document with its provenance, before the
+/// watcher can take the file.
+pub(crate) fn deliver(
 	app: &App,
 	row: &ConnectorItemRecord,
 	file_name: &str,
@@ -1038,24 +1039,18 @@ fn deliver(
 	hint: &ConnectorHint,
 	owner: Option<&str>,
 ) -> Result<()> {
-	let temp = app
-		.library
-		.inbox()
-		.join(format!(".connector-{}.part", Uuid::new_v4().simple()));
-	let written = std::fs::write(&temp, bytes)
-		.and_then(|()| std::fs::File::open(&temp)?.sync_all())
-		.map_err(violet_core::Error::from)
-		.and_then(|()| app.library.into_inbox(&temp, Path::new(file_name)));
-	if let Err(error) = written {
-		let _ = std::fs::remove_file(&temp);
-		return Err(Error::Internal(format!(
-			"cannot write {file_name} to the inbox: {error}"
-		)));
+	let mut delivery = Delivery::new(app);
+	let sha256 = delivery.write(file_name, bytes)?;
+	{
+		let mut index = app.index();
+		index.connector_record(row, Some(hint))?;
+		if let Some(owner) = owner {
+			index.set_uploader(&sha256, owner)?;
+		}
 	}
-	let mut index = app.index();
-	index.connector_record(row, Some(hint))?;
-	if let (Some(owner), Some(sha256)) = (owner, &row.sha256) {
-		index.set_uploader(sha256, owner)?;
+	if let Err(error) = delivery.place() {
+		app.index().forget_file(&sha256)?;
+		return Err(error);
 	}
 	Ok(())
 }

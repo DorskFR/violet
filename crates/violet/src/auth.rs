@@ -504,6 +504,8 @@ pub struct AuthConfig {
 	pub public_url: Option<Url>,
 	/// Proxies whose `X-Forwarded-For` names the client, for rate limiting.
 	pub trusted_proxies: Vec<Network>,
+	/// Networks besides the internet where the mailboxes of members may be.
+	pub mail_networks: Vec<Network>,
 	/// Who the command line runs as.
 	pub local_user: Option<String>,
 	/// What creates the first admin; generated into `.setup-token` when not set.
@@ -892,6 +894,16 @@ impl Auth {
 		};
 		self.account(account, Scope::Admin, Via::Session, Some(session))
 			.map(Some)
+	}
+
+	/// Whether the library of `user` belongs to an admin; that of the implicit user does.
+	pub fn owned_by_admin(&self, user: Option<&str>) -> Result<bool> {
+		let (Some(name), Some(users)) = (user, self.users()?) else {
+			return Ok(true);
+		};
+		Ok(users
+			.get(name)
+			.map_or(name == IMPLICIT_USER, |account| account.role == Role::Admin))
 	}
 
 	/// Who the command line runs as: the implicit user without a users file, else

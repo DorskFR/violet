@@ -3,6 +3,7 @@ use violet_core::naming;
 
 use super::config::Rule;
 use crate::extract;
+use crate::watcher::finished_name;
 
 /// Inline images smaller than this are logos and signatures.
 const MIN_INLINE_IMAGE: usize = 20 * 1024;
@@ -70,7 +71,7 @@ fn file_name(part: &MessagePart<'_>) -> String {
 		.rsplit(['/', '\\'])
 		.next()
 		.unwrap_or_default();
-	let mut name = naming::sanitize(given);
+	let mut name = finished_name(&naming::sanitize(given));
 	if name.is_empty() {
 		name = "attachment".into();
 	}

@@ -2,15 +2,17 @@
 //! the journal of the library it is made from, so it can be undone.
 
 use std::io::ErrorKind;
+use std::path::Path;
 
 use serde::Serialize;
 use time::OffsetDateTime;
-use violet_core::Entry;
+use violet_core::{ConnectorStore, Entry};
 
 use crate::auth::{
 	Account, Actor, Role, Scope, StoredPasskey, Token, USERS_FILE, User, Users, new_token,
 	valid_label, valid_name, valid_user,
 };
+use crate::migrate::USERS_DIR;
 use crate::{App, Error, Result, ops};
 
 /// A check on the users file a change would write, refusing it with an error.
@@ -84,6 +86,68 @@ pub fn list(auth: &crate::auth::Auth) -> Result<Option<Vec<UserView>>> {
 	Ok(auth
 		.users()?
 		.map(|users| users.users.iter().map(UserView::from).collect()))
+}
+
+/// Whether the library in `dir` holds anything of its user: an inbox file, a document, a
+/// change or a connector.
+fn in_use(dir: &Path) -> Result<bool> {
+	for folder in ["inbox", "library", ".originals"] {
+		match std::fs::read_dir(dir.join(folder)) {
+			Ok(mut entries) => {
+				if entries.next().is_some() {
+					return Ok(true);
+				}
+			}
+			Err(error) if error.kind() == ErrorKind::NotFound => {}
+			Err(error) => return Err(error.into()),
+		}
+	}
+	if dir.join(".journal.jsonl").exists() {
+		return Ok(true);
+	}
+	let connectors = dir.join(".connectors.sqlite");
+	Ok(connectors.is_file() && !ConnectorStore::open(&connectors)?.definitions()?.is_empty())
+}
+
+/// The names, in lower case, without an account whose library is still there. That of `app`
+/// itself is left out: the implicit admin may add the account it belongs to.
+pub fn left_libraries(app: &App) -> Result<Vec<String>> {
+	let root = app.auth.root().join(USERS_DIR);
+	let users = app.auth.users()?;
+	let mut left = Vec::new();
+	let entries = match std::fs::read_dir(&root) {
+		Ok(entries) => entries,
+		Err(error) if error.kind() == ErrorKind::NotFound => return Ok(left),
+		Err(error) => return Err(error.into()),
+	};
+	for entry in entries {
+		let entry = entry?;
+		let name = entry.file_name().to_string_lossy().into_owned();
+		let known = users
+			.as_deref()
+			.is_some_and(|users| users.get(&name).is_some());
+		if !known && app.user.as_deref() != Some(&name) && in_use(&entry.path())? {
+			left.push(name);
+		}
+	}
+	left.sort();
+	Ok(left)
+}
+
+/// Refuses to give `name` to an account while the library of an earlier user of that
+/// name is there, unless `keep_library` says it is for the same person.
+pub fn may_take(app: &App, name: &str, keep_library: bool) -> Result<()> {
+	if keep_library
+		|| !left_libraries(app)?
+			.iter()
+			.any(|left| left.eq_ignore_ascii_case(name))
+	{
+		return Ok(());
+	}
+	Err(Error::Conflict(format!(
+		"a library of an earlier {name} is still there, with its documents and connectors: \
+		 choose another name, or confirm that {name} gets that library"
+	)))
 }
 
 fn read(app: &App, file: &str) -> Result<Option<Vec<u8>>> {

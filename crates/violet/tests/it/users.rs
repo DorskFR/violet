@@ -367,7 +367,7 @@ async fn without_a_users_file_everything_is_as_before() {
 	assert_eq!(activity[1]["entry"]["actor"], "agent");
 	assert_eq!(
 		api.ok("/api/users", As::Nobody).await,
-		json!({"configured": false, "users": []})
+		json!({"configured": false, "left_libraries": [], "users": []})
 	);
 	assert_eq!(
 		api.get("/api/areas", As::Nobody).await.status,
@@ -1059,11 +1059,26 @@ async fn removing_a_user_keeps_their_library_for_when_they_are_added_again() {
 	assert_eq!(crate::common::names(&folder.join("library")), ["Work"]);
 	assert!(folder.join(".journal.jsonl").is_file());
 
+	let someone_else = json!({"name": "Sam", "role": "member"});
+	let refused = api.call("POST", "/api/users", someone_else, alex).await;
+	assert_eq!(refused.status, StatusCode::CONFLICT);
+	assert!(
+		refused.json()["error"]
+			.as_str()
+			.unwrap()
+			.contains("a library of an earlier Sam")
+	);
+	assert_eq!(
+		api.ok("/api/users", alex).await["left_libraries"],
+		json!(["admin", "sam"]),
+		"that of the implicit admin, before there were users, counts too"
+	);
+
 	let added = api
 		.call(
 			"POST",
 			"/api/users",
-			json!({"name": "Sam", "role": "member"}),
+			json!({"name": "Sam", "role": "member", "keep_library": true}),
 			alex,
 		)
 		.await;
@@ -1075,4 +1090,77 @@ async fn removing_a_user_keeps_their_library_for_when_they_are_added_again() {
 			.await["sidecar"]["title"],
 		"Memo"
 	);
+}
+
+#[tokio::test]
+async fn a_name_nobody_filed_anything_under_is_free_again() {
+	let house = household(None).await;
+	let api = &house.api;
+	let alex = As::Token(&house.alex);
+	for _ in 0..2 {
+		let kim = json!({"name": "kim", "role": "member"});
+		let added = api.call("POST", "/api/users", kim, alex).await;
+		assert_eq!(added.status, StatusCode::OK, "{:?}", added.json());
+		assert!(api.harness.root().join("users/kim").is_dir());
+		let removed = api.call("DELETE", "/api/users/kim", json!({}), alex).await;
+		assert_eq!(removed.status, StatusCode::OK);
+		assert_eq!(
+			api.ok("/api/users", alex).await["left_libraries"],
+			json!(["admin"])
+		);
+	}
+}
+
+#[tokio::test]
+async fn a_file_another_user_has_is_filed_and_reported_as_if_they_had_not() {
+	let house = household(None).await;
+	let api = &house.api;
+	let server = &api.harness.server;
+	let payslip = text_pdf(&["the payslip both have"]);
+	for (user, token) in [("alex", &house.alex), ("sam", &house.sam)] {
+		let sent = upload_request("/api/upload", "payslip.pdf", &payslip);
+		let uploaded = api.send(sent, As::Token(token)).await;
+		assert_eq!(uploaded.status, StatusCode::OK);
+		let outcome = pipeline::ingest(
+			&server.tenant(user).unwrap(),
+			std::path::Path::new("payslip.pdf"),
+		)
+		.await
+		.unwrap();
+		assert!(
+			matches!(outcome, Outcome::Filed { .. }),
+			"{user}: {outcome:?}"
+		);
+	}
+
+	let sent = upload_request("/api/upload", "secret plans.xyz", b"not readable");
+	assert_eq!(
+		api.send(sent, As::Token(&house.alex)).await.status,
+		StatusCode::OK
+	);
+	let alexs = server.tenant("alex").unwrap();
+	violet::watcher::enqueue(&alexs, std::path::Path::new("secret plans.xyz")).unwrap();
+	violet::watcher::drain(&alexs).await.unwrap();
+	let status = api.ok("/api/status", As::Token(&house.alex)).await;
+	assert_eq!(status["failed"][0]["payload"]["path"], "secret plans.xyz");
+	let status = api.ok("/api/status", As::Token(&house.sam)).await;
+	assert_eq!(status["failed"], json!([]));
+	assert_eq!(status["jobs"]["failed"], 0);
+}
+
+#[tokio::test]
+async fn an_upload_with_the_name_of_a_temporary_file_is_read() {
+	let house = household(None).await;
+	let api = &house.api;
+	let sam = api.library("sam");
+	for name in ["scan.TMP", "Statement.pdf.download", "contract.pdf~"] {
+		let sent = upload_request("/api/upload", name, &text_pdf(&[name]));
+		let uploaded = api.send(sent, As::Token(&house.sam)).await;
+		assert_eq!(uploaded.status, StatusCode::OK);
+	}
+	let scanned = violet::watcher::Scanner::default().scan(&sam, std::time::Duration::ZERO);
+	assert_eq!(scanned.queued, 3);
+	for (_, result) in violet::watcher::drain(&sam).await.unwrap() {
+		assert!(matches!(result.unwrap(), Outcome::Filed { .. }));
+	}
 }

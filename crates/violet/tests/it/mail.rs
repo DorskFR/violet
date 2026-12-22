@@ -9,10 +9,10 @@ use time::{Date, Duration, OffsetDateTime};
 use tokio::net::TcpStream;
 use tower::ServiceExt;
 use violet::Models;
-use violet::auth::{Role, Scope};
+use violet::auth::{AuthConfig, Role, Scope};
 use violet::connectors::Connectors;
 use violet::mail::imap::{Criteria, Session};
-use violet::mail::{self, Mailbox, Report, Security, mime};
+use violet::mail::{self, Mailbox, Reach, Report, Security, mime};
 use violet::pipeline::{self, Outcome};
 use violet_core::{MailRecord, MailSource, MailStatus, Sidecar, hash};
 
@@ -397,6 +397,7 @@ fn mailbox(port: u16, rule: &str) -> Mailbox {
 		tags: Vec::new(),
 		rules: vec![self::rule(rule)],
 		siblings: vec!["home".into()],
+		reach: Reach::Anywhere,
 	}
 }
 
@@ -884,7 +885,11 @@ async fn a_connector_named_like_an_old_account_takes_none_of_its_mail_again() {
 
 #[tokio::test]
 async fn each_user_sees_and_touches_only_the_mailboxes_and_mails_of_their_library() {
-	let home = household(None).await;
+	let home = household(Some(AuthConfig {
+		mail_networks: vec!["127.0.0.0/8".parse().unwrap()],
+		..AuthConfig::default()
+	}))
+	.await;
 	let api: &Api = &home.api;
 	api.add_user("kim", Role::Member);
 	let kim = api.token("kim", "phone", Scope::Write);
@@ -1063,4 +1068,54 @@ async fn each_user_sees_and_touches_only_the_mailboxes_and_mails_of_their_librar
 			.any(|mail| mail["subject"] == "Your results")
 	);
 	assert!(mails(kim).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_member_learns_nothing_about_the_network_of_the_server() {
+	let home = household(None).await;
+	let api: &Api = &home.api;
+	let fake = server().await;
+	let closed = {
+		let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+		listener.local_addr().unwrap().port()
+	};
+	for (user, token) in [("sam", &home.sam), ("alex", &home.alex)] {
+		let library = api.library(user);
+		let connectors = Connectors::open(
+			violet::connectors::kinds::builtin(),
+			&library.library.connectors_path(),
+			library.clock(),
+		)
+		.unwrap();
+		assert!(library.set_connectors(connectors.clone()).is_ok());
+		let mut errors = Vec::new();
+		for (name, port, security) in [
+			("open", fake.port, "plain"),
+			("talks", fake.port, "starttls"),
+			("closed", closed, "starttls"),
+		] {
+			let mut body = imap(name, port);
+			body["options"]["security"] = json!(security);
+			let added = api
+				.call("POST", "/api/connectors", body, As::Token(token))
+				.await;
+			assert_eq!(added.status, StatusCode::CREATED, "{:?}", added.json());
+			let ran = violet::connectors::run(&library, &connectors, name).await;
+			errors.push(ran.err().map(|error| format!("{error:#}")));
+		}
+		if user == "sam" {
+			assert_eq!(errors[0].as_deref(), Some(mail::reach::UNREACHABLE));
+			assert!(errors.iter().all(|error| *error == errors[0]), "{errors:?}");
+			assert_eq!(fake.count("LOGIN"), 0);
+			let shown = api.ok("/api/connectors", As::Token(token)).await;
+			assert_eq!(
+				shown["connectors"][0]["last_error"],
+				mail::reach::UNREACHABLE
+			);
+		} else {
+			assert_eq!(errors[0], None);
+			assert!(errors[1].as_deref().unwrap().contains("BAD"), "{errors:?}");
+			assert!(errors[2].as_deref().unwrap().contains("cannot connect"));
+		}
+	}
 }

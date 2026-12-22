@@ -44,7 +44,7 @@ Its options say where the mailbox is and what to take from it:
 
 | Option | Default | |
 |---|---|---|
-| `host` | required | A name or an address, without a scheme |
+| `host` | required | A name or an address, without a scheme. In the library of a member it must be on the internet, with port 143 or 993, or in `VIOLET_MAIL_NETWORKS`; an admin's may be anywhere. Whatever stops a member's mailbox before its sign-in reads the same, and the log says what it was |
 | `security` | `tls` | `tls` (implicit TLS), `starttls`, or `plain` (loopback hosts only, e.g. a local mail bridge). Certificates are checked against the system roots |
 | `port` | 993 for `tls`, 143 otherwise | |
 | `rules` | one rule with the defaults below | At least one, applied in order |
@@ -73,8 +73,7 @@ What happens to a matching mail:
 
 1. Its body is fetched without marking it read (`BODY.PEEK[]`), mails over 100 MB are
    skipped.
-2. Each file is written into `users/<name>/inbox/` (through a hidden temporary file and a
-   rename) and
+2. Its files go into `users/<name>/inbox/`, all or none, once
    the mail is recorded in the index: the name of its mailbox as `account`, folder,
    UIDVALIDITY, UID, Message-ID, sender, subject and arrival time. A mail already recorded
    under its UID, or under its Message-ID in any folder of any mailbox of the same library, is

@@ -31,16 +31,18 @@ const resetMock = (page, body) =>
 		body,
 	);
 
-async function signIn(page) {
+const signInAs = (name) => async (page) => {
 	await resetMock(page, {});
-	await page.evaluate(() =>
-		fetch('/api/auth/login', {
+	await page.evaluate(async (user) => {
+		const res = await fetch('/api/auth/login', {
 			method: 'POST',
 			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify({ name: 'alex', password: 'violet-mock-password' }),
-		}),
-	);
-}
+			body: JSON.stringify({ name: user, password: 'violet-mock-password' }),
+		});
+		if (!res.ok) throw new Error(`cannot sign in as ${user}: ${res.status}`);
+	}, name);
+};
+const signIn = signInAs('alex');
 
 async function addMailbox(page) {
 	await page.getByRole('button', { name: 'Add connector' }).click();
@@ -129,6 +131,27 @@ const SCREENS = [
 	{ name: 'account', path: '/account', before: signIn },
 	{ name: 'settings', path: '/settings', before: signIn },
 	{
+		name: 'settings-user-returns',
+		path: '/settings',
+		before: signIn,
+		prepare: async (page) => {
+			await page.getByRole('button', { name: 'Add user' }).click();
+			await page.getByRole('dialog').getByLabel('Name', { exact: true }).fill('Robin');
+		},
+	},
+	{
+		name: 'settings-token',
+		path: '/settings',
+		before: signIn,
+		prepare: async (page) => {
+			await page.getByRole('button', { name: 'Add token' }).first().click();
+			const form = page.getByRole('dialog');
+			await form.getByLabel('Name', { exact: true }).fill('scanner');
+			await form.getByRole('button', { name: 'Create token' }).click();
+			await form.locator('.secret').waitFor();
+		},
+	},
+	{
 		name: 'settings-connectors',
 		path: '/settings',
 		before: signIn,
@@ -164,13 +187,13 @@ const SCREENS = [
 	{
 		name: 'settings-connector-edit',
 		path: '/settings',
-		before: signIn,
+		before: signInAs('sam'),
 		prepare: (page) => page.getByRole('button', { name: 'Edit mf' }).click(),
 	},
 	{
 		name: 'settings-connector-code',
 		path: '/settings',
-		before: signIn,
+		before: signInAs('sam'),
 		prepare: (page) => page.getByRole('button', { name: 'Connect', exact: true }).click(),
 	},
 ];

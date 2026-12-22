@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { AuthState, Me, Session } from '../src/lib/api.ts';
+import type { AuthState, Me, Session, Users } from '../src/lib/api.ts';
 import { COOKIE, MOCK_PASSWORD, MockAuth } from './auth.ts';
 import { MockError, MockStore } from './store.ts';
 
@@ -195,6 +195,17 @@ describe('mock accounts', () => {
 		fails(() => call('DELETE', 'account/passkeys/phone', null, headers), 409);
 		expect(call('PATCH', 'account/passkeys/phone', { name: 'pixel' }, headers).status).toBe(200);
 		fails(() => call('POST', 'auth/login', { name: 'kim', password: MOCK_PASSWORD }), 401);
+	});
+
+	it('gives a removed name out again only with its library confirmed', () => {
+		const { call, login } = setup();
+		const { headers } = login();
+		call('DELETE', 'users/sam', null, headers);
+		const listed = call('GET', 'users', null, headers).body as Users;
+		expect(listed.left_libraries).toContain('sam');
+		const sam = { name: 'Sam', role: 'member' };
+		fails(() => call('POST', 'users', sam, headers), 409);
+		expect(call('POST', 'users', { ...sam, keep_library: true }, headers).status).toBe(200);
 	});
 
 	it('undoes a users change through the journal', () => {

@@ -37,6 +37,9 @@ pub struct Job {
 	pub updated_at: OffsetDateTime,
 }
 
+/// How often the process may stop while it works a job before the job is given up.
+pub const MAX_CRASHES: u32 = 3;
+
 const COLUMNS: &str = "id, kind, key, payload, state, attempts, error, updated_at";
 const STATES: [JobState; 4] = [
 	JobState::Pending,
@@ -90,10 +93,16 @@ impl<'a> JobQueue<'a> {
 			);
 			CREATE INDEX IF NOT EXISTS jobs_state ON jobs (state, id);",
 		)?;
+		let counts_crashes = conn
+			.prepare_cached("SELECT 1 FROM pragma_table_info('jobs') WHERE name = 'crashes'")?
+			.exists([])?;
+		if !counts_crashes {
+			conn.execute_batch("ALTER TABLE jobs ADD COLUMN crashes INTEGER NOT NULL DEFAULT 0")?;
+		}
 		Ok(Self { conn })
 	}
 	/// Returns false when a job with this kind and key exists in any state but `failed`;
-	/// a failed one is reset to pending.
+	/// a failed one is reset to pending, unless it was given up for stopping the process.
 	pub fn enqueue(
 		&self,
 		kind: JobKind,
@@ -106,8 +115,14 @@ impl<'a> JobQueue<'a> {
 			 ON CONFLICT (kind, key) DO UPDATE
 			 SET state = 'pending', payload = excluded.payload, error = NULL,
 			     updated_at = excluded.updated_at
-			 WHERE jobs.state = 'failed'",
-			params![kind.as_str(), key, serde_json::to_string(payload)?, now()],
+			 WHERE jobs.state = 'failed' AND jobs.crashes < ?5",
+			params![
+				kind.as_str(),
+				key,
+				serde_json::to_string(payload)?,
+				now(),
+				MAX_CRASHES
+			],
 		)?;
 		Ok(changed > 0)
 	}
@@ -155,8 +170,25 @@ impl<'a> JobQueue<'a> {
 	pub fn fail(&self, id: i64, error: &str) -> crate::Result<()> {
 		self.finish(id, JobState::Failed, Some(error))
 	}
-	/// Running jobs back to pending, at startup.
-	pub fn recover(&self) -> crate::Result<usize> {
+	/// Jobs a dead process left running back to pending, at startup. One that was running each
+	/// of the last [`MAX_CRASHES`] times fails instead: it is what stops the process. Returns
+	/// how many are pending again, and how many were given up.
+	pub fn recover(&self) -> crate::Result<(usize, usize)> {
+		let given_up = self.conn.execute(
+			"UPDATE jobs SET state = 'failed', crashes = crashes + 1, updated_at = ?1,
+			 error = 'violet stopped ' || (crashes + 1) || ' times while reading this file'
+			 WHERE state = 'running' AND crashes + 1 >= ?2",
+			params![now(), MAX_CRASHES],
+		)?;
+		let pending = self.conn.execute(
+			"UPDATE jobs SET state = 'pending', crashes = crashes + 1, updated_at = ?1
+			 WHERE state = 'running'",
+			params![now()],
+		)?;
+		Ok((pending, given_up))
+	}
+	/// Running jobs back to pending when the process stops on purpose.
+	pub fn put_back(&self) -> crate::Result<usize> {
 		Ok(self.conn.execute(
 			"UPDATE jobs SET state = 'pending', updated_at = ?1 WHERE state = 'running'",
 			params![now()],
@@ -194,7 +226,7 @@ impl<'a> JobQueue<'a> {
 
 	fn finish(&self, id: i64, state: JobState, error: Option<&str>) -> crate::Result<()> {
 		let changed = self.conn.execute(
-			"UPDATE jobs SET state = ?2, error = ?3, updated_at = ?4 WHERE id = ?1",
+			"UPDATE jobs SET state = ?2, error = ?3, updated_at = ?4, crashes = 0 WHERE id = ?1",
 			params![id, state.as_str(), error, now()],
 		)?;
 		if changed == 0 {
@@ -422,14 +454,64 @@ mod tests {
 		queue.complete(done.id).unwrap();
 		let stuck = queue.claim().unwrap().unwrap();
 
-		assert_eq!(queue.recover().unwrap(), 1);
-		assert_eq!(queue.recover().unwrap(), 0);
+		assert_eq!(queue.recover().unwrap(), (1, 0));
+		assert_eq!(queue.recover().unwrap(), (0, 0));
 		assert_eq!(count(&queue, JobState::Running), 0);
 		assert_eq!(count(&queue, JobState::Pending), 2);
 		assert_eq!(count(&queue, JobState::Done), 1);
 		let again = queue.claim().unwrap().unwrap();
 		assert_eq!(again.id, stuck.id);
 		assert_eq!(again.attempts, 2);
+	}
+
+	#[test]
+	fn a_job_that_keeps_stopping_the_process_is_given_up() {
+		let conn = conn();
+		let queue = JobQueue::new(&conn).unwrap();
+		queue.enqueue(JobKind::Ingest, "aaa", &json!({})).unwrap();
+		queue.enqueue(JobKind::Ingest, "bbb", &json!({})).unwrap();
+		for _ in 0..2 {
+			assert_eq!(queue.claim().unwrap().unwrap().key, "aaa");
+			assert_eq!(queue.recover().unwrap(), (1, 0));
+		}
+		for _ in 0..5 {
+			assert_eq!(queue.claim().unwrap().unwrap().key, "aaa");
+			assert_eq!(queue.put_back().unwrap(), 1, "a planned stop is no crash");
+		}
+		assert_eq!(queue.claim().unwrap().unwrap().key, "aaa");
+		assert_eq!(queue.recover().unwrap(), (0, 1));
+		let failed = queue.failed(10).unwrap();
+		assert_eq!(
+			failed[0].error.as_deref(),
+			Some("violet stopped 3 times while reading this file")
+		);
+		assert!(!queue.enqueue(JobKind::Ingest, "aaa", &json!({})).unwrap());
+		assert_eq!(queue.claim().unwrap().unwrap().key, "bbb");
+	}
+
+	#[test]
+	fn crashes_are_counted_since_the_job_last_ended() {
+		let conn = conn();
+		let queue = JobQueue::new(&conn).unwrap();
+		for _ in 0..4 {
+			assert!(queue.enqueue(JobKind::Ingest, "aaa", &json!({})).unwrap());
+			queue.claim().unwrap().unwrap();
+			assert_eq!(queue.recover().unwrap(), (1, 0));
+			let job = queue.claim().unwrap().unwrap();
+			queue.fail(job.id, "model timed out").unwrap();
+		}
+	}
+
+	#[test]
+	fn a_queue_of_an_earlier_version_starts_counting_crashes() {
+		let conn = conn();
+		JobQueue::new(&conn).unwrap();
+		conn.execute_batch("ALTER TABLE jobs DROP COLUMN crashes")
+			.unwrap();
+		let queue = JobQueue::new(&conn).unwrap();
+		queue.enqueue(JobKind::Ingest, "aaa", &json!({})).unwrap();
+		queue.claim().unwrap().unwrap();
+		assert_eq!(queue.recover().unwrap(), (1, 0));
 	}
 
 	#[test]

@@ -8,7 +8,7 @@ use clap::{Args, Parser, Subcommand};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
-use violet::auth::{AuthConfig, LoginMode, Role, Scope};
+use violet::auth::{AuthConfig, LoginMode, Network, Role, Scope};
 use violet::login;
 use violet::ops::{self, Patch};
 use violet::pipeline::{self, Outcome};
@@ -60,6 +60,15 @@ struct SignInArgs {
 		value_delimiter = ','
 	)]
 	trusted_proxies: Vec<String>,
+	/// Addresses or CIDR blocks besides the internet where the mail servers of members may be;
+	/// those of admins may be anywhere.
+	#[arg(
+		long,
+		global = true,
+		env = "VIOLET_MAIL_NETWORKS",
+		value_delimiter = ','
+	)]
+	mail_networks: Vec<String>,
 	/// User the command line runs as; the OS user when not set.
 	#[arg(long = "as", global = true, env = "VIOLET_USER")]
 	local_user: Option<String>,
@@ -73,6 +82,16 @@ struct SignInArgs {
 	setup_token: Option<String>,
 }
 
+fn networks(given: &[String], variable: &'static str) -> anyhow::Result<Vec<Network>> {
+	given
+		.iter()
+		.map(|network| network.trim())
+		.filter(|network| !network.is_empty())
+		.map(|network| network.parse().map_err(anyhow::Error::msg))
+		.collect::<anyhow::Result<_>>()
+		.context(variable)
+}
+
 fn sign_in(args: &SignInArgs) -> anyhow::Result<AuthConfig> {
 	let filled = |value: &Option<String>| {
 		value
@@ -81,14 +100,6 @@ fn sign_in(args: &SignInArgs) -> anyhow::Result<AuthConfig> {
 			.filter(|value| !value.is_empty())
 			.map(str::to_string)
 	};
-	let trusted_proxies = args
-		.trusted_proxies
-		.iter()
-		.map(|network| network.trim())
-		.filter(|network| !network.is_empty())
-		.map(|network| network.parse().map_err(anyhow::Error::msg))
-		.collect::<anyhow::Result<Vec<_>>>()
-		.context("VIOLET_TRUSTED_PROXIES")?;
 	let public_url = filled(&args.public_url)
 		.map(|url| {
 			kagi::Url::parse(&url).with_context(|| format!("VIOLET_PUBLIC_URL {url} is not a URL"))
@@ -102,7 +113,8 @@ fn sign_in(args: &SignInArgs) -> anyhow::Result<AuthConfig> {
 	let config = AuthConfig {
 		mode: args.login,
 		public_url,
-		trusted_proxies,
+		trusted_proxies: networks(&args.trusted_proxies, "VIOLET_TRUSTED_PROXIES")?,
+		mail_networks: networks(&args.mail_networks, "VIOLET_MAIL_NETWORKS")?,
 		local_user: filled(&args.local_user).or_else(|| filled(&std::env::var("USER").ok())),
 		setup_token: filled(&args.setup_token),
 	};
@@ -240,6 +252,9 @@ enum UserCommand {
 		/// Read the user's password from standard input.
 		#[arg(long)]
 		password_stdin: bool,
+		/// Give the account the library a removed user of that name left.
+		#[arg(long)]
+		keep_library: bool,
 	},
 	/// Set a user's password, read from standard input.
 	Password {
@@ -316,7 +331,10 @@ fn user_command(server: &Server, command: UserCommand) -> anyhow::Result<()> {
 			name,
 			role,
 			password_stdin,
+			keep_library,
 		} => {
+			users::may_take(app, &name, keep_library)
+				.context("--keep-library confirms that it is for the same person")?;
 			let password = password_stdin.then(|| new_password(&name)).transpose()?;
 			users::add(app, &by, check, &name, role, password)?
 		}
@@ -494,7 +512,7 @@ fn copy_into_inbox(app: &App, file: &Path) -> anyhow::Result<PathBuf> {
 		.file_name()
 		.map(|name| name.to_string_lossy().into_owned())
 		.unwrap_or_default();
-	let name = naming::sanitize(&given);
+	let name = watcher::finished_name(&naming::sanitize(&given));
 	if name.is_empty() {
 		bail!("{} has no usable file name", file.display());
 	}

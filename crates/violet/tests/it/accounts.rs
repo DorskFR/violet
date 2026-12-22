@@ -1107,13 +1107,25 @@ async fn admins_add_users_with_a_password_and_see_who_has_what() {
 	assert!(users["users"][0].get("identities").is_none());
 }
 
-/// Collects what the server logs while a closure runs.
+/// Collects what is logged, on every thread, until it is taken.
 #[derive(Clone, Default)]
-struct Captured(Arc<Mutex<Vec<u8>>>);
+struct Captured(Arc<Mutex<Option<Vec<u8>>>>);
+
+impl Captured {
+	fn start() -> Self {
+		Self(Arc::new(Mutex::new(Some(Vec::new()))))
+	}
+
+	fn take(&self) -> String {
+		String::from_utf8(self.0.lock().unwrap().take().unwrap()).unwrap()
+	}
+}
 
 impl Write for Captured {
 	fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-		self.0.lock().unwrap().extend_from_slice(bytes);
+		if let Some(logs) = self.0.lock().unwrap().as_mut() {
+			logs.extend_from_slice(bytes);
+		}
 		Ok(bytes.len())
 	}
 	fn flush(&mut self) -> std::io::Result<()> {
@@ -1132,12 +1144,14 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Captured {
 async fn secrets_never_reach_the_logs() {
 	let api = accounts(LoginMode::Required).await;
 	api.add_passkey("alex", "phone", 1);
-	let captured = Captured::default();
+	let captured = Captured::start();
+	// A subscriber of this thread alone misses events for good when another thread reaches
+	// their call site first, and never sees the ones of blocking tasks.
 	let subscriber = tracing_subscriber::fmt()
 		.with_max_level(tracing::Level::TRACE)
 		.with_writer(captured.clone())
 		.finish();
-	let guard = tracing::subscriber::set_default(subscriber);
+	tracing::subscriber::set_global_default(subscriber).unwrap();
 	let wrong = "a wrong passphrase";
 	api.login("sam", wrong).await;
 	let browser = api.signed_in("sam", SAM).await;
@@ -1171,8 +1185,7 @@ async fn secrets_never_reach_the_logs() {
 	.await;
 	let token = api.token("sam", "phone", Scope::Read);
 	api.get("/api/me", As::Token(&token)).await;
-	drop(guard);
-	let logs = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+	let logs = captured.take();
 	assert!(!logs.is_empty());
 	for secret in [
 		wrong,
@@ -1185,4 +1198,37 @@ async fn secrets_never_reach_the_logs() {
 	] {
 		assert!(!logs.contains(secret), "{secret} in the logs:\n{logs}");
 	}
+}
+
+#[tokio::test]
+async fn one_address_asking_for_passkeys_does_not_keep_the_others_out() {
+	let api = Api::new(Some(AuthConfig {
+		trusted_proxies: vec!["10.0.0.0/8".parse().unwrap()],
+		..config(LoginMode::Required)
+	}))
+	.await;
+	api.add_user("sam", Role::Member);
+	api.add_passkey("sam", "phone", 1);
+	let start = async |body: Value, client: &str| {
+		api.call(
+			"POST",
+			"/api/auth/passkey/start",
+			body,
+			As::Forwarded("10.1.2.3", client),
+		)
+		.await
+		.status
+	};
+	let mut refused = 0;
+	for _ in 0..1000 {
+		if start(json!({}), "203.0.113.7").await == StatusCode::TOO_MANY_REQUESTS {
+			refused += 1;
+		}
+	}
+	assert!(refused > 900, "{refused}");
+	assert_eq!(start(json!({}), "203.0.113.8").await, StatusCode::OK);
+	assert_eq!(
+		start(json!({"name": "sam"}), "203.0.113.8").await,
+		StatusCode::OK
+	);
 }

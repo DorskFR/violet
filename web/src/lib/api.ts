@@ -347,7 +347,8 @@ export type User = {
 	tokens: TokenInfo[];
 };
 
-export type Users = { configured: boolean; users: User[] };
+/** `left_libraries`: names, in lower case, without an account whose library is still there. */
+export type Users = { configured: boolean; users: User[]; left_libraries: string[] };
 
 export type Passkey = { name: string; created: string };
 
@@ -650,7 +651,7 @@ export const api = {
 	endSession: (id: string) =>
 		request<void>('DELETE', `/api/account/sessions/${encodeURIComponent(id)}`),
 	users: () => request<Users>('GET', '/api/users'),
-	addUser: (body: { name: string; role: Role; password?: string }) =>
+	addUser: (body: { name: string; role: Role; password?: string; keep_library?: boolean }) =>
 		request<{ entry: string }>('POST', '/api/users', body),
 	updateUser: (name: string, patch: { role: Role }) =>
 		request<{ entry: string }>('PATCH', user(name), patch),

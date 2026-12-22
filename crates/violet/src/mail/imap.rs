@@ -14,6 +14,7 @@ use tokio_rustls::rustls::{self, ClientConfig, RootCertStore};
 
 use super::Mailbox;
 use super::config::Security;
+use super::reach::{Reach, UNREACHABLE};
 
 const MAX_LINE: u64 = 1024 * 1024;
 /// Room for the largest mail the sync takes plus the FETCH line and other items around it.
@@ -446,8 +447,28 @@ async fn wrap_tls(stream: Box<dyn Stream>, host: &str) -> anyhow::Result<Box<dyn
 impl Session {
 	/// Connects with the mailbox's security and logs in.
 	pub async fn connect(mailbox: &Mailbox) -> anyhow::Result<Self> {
+		let mut session = match (Self::open(mailbox).await, &mailbox.reach) {
+			(Err(error), Reach::Internet(_)) => {
+				tracing::warn!(
+					connector = mailbox.name,
+					error = format!("{error:#}"),
+					"no mail server for a member"
+				);
+				bail!(UNREACHABLE);
+			}
+			(opened, _) => opened?,
+		};
+		session.login(&mailbox.username, &mailbox.password).await?;
+		Ok(session)
+	}
+
+	async fn open(mailbox: &Mailbox) -> anyhow::Result<Self> {
 		let (host, port) = (mailbox.host.as_str(), mailbox.port);
-		let tcp = tokio::time::timeout(READ_TIMEOUT, tokio::net::TcpStream::connect((host, port)))
+		let connecting = async {
+			let addresses = mailbox.reach.addresses(host, port).await?;
+			anyhow::Ok(tokio::net::TcpStream::connect(addresses.as_slice()).await?)
+		};
+		let tcp = tokio::time::timeout(READ_TIMEOUT, connecting)
 			.await
 			.context("connecting timed out")?
 			.with_context(|| format!("cannot connect to {host}:{port}"))?;
@@ -459,7 +480,6 @@ impl Session {
 		if mailbox.security == Security::Starttls {
 			session = session.starttls(host).await?;
 		}
-		session.login(&mailbox.username, &mailbox.password).await?;
 		Ok(session)
 	}
 

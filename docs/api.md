@@ -63,8 +63,8 @@ Errors are `{"error": "<message>"}` with a 4xx/5xx status; a 429 carries `Retry-
 | GET | `/api/account/sessions` | | `[{id, label, created, last_seen, expires, credential, current}]` |
 | DELETE | `/api/account/sessions/:id` | | 204 |
 | GET | `/api/me` | | `Me` (below) |
-| GET | `/api/users` | | `{configured, users: [{name, role, password, passkeys, tokens: [{name, scope, expires}]}]}` |
-| POST | `/api/users` | `{name, role, password?}` | `{entry}` |
+| GET | `/api/users` | | `{configured, left_libraries: [name], users: [{name, role, password, passkeys, tokens: [{name, scope, expires}]}]}` |
+| POST | `/api/users` | `{name, role, password?, keep_library?}` | `{entry}` |
 | PATCH | `/api/users/:name` | `{role}` | `{entry}` |
 | DELETE | `/api/users/:name` | | `{entry}` |
 | PUT | `/api/users/:name/password` | `{password}` | `{entry}` |
@@ -197,7 +197,8 @@ ods, odp, eml (also a file without extension that starts with mail headers), txt
 tsv, vcf, ics, rtf, json and html. Anything else fails its job with `unsupported format .<ext>`
 and stays in `inbox/`, as does an image that does not decode and a file whose analysis puts no
 page with text in a document even after a retry; failed jobs are listed in `status.failed` and
-tried again when the file changes or the process restarts. A page without text is shown to the
+tried again when the file changes or the process restarts. A file during which the process died
+three times in a row fails and is not tried again by itself; `violet ingest <file>` still does. A page without text is shown to the
 model as a photo (`doc_type` `photo`, a description as summary). A PDF page whose text layer is
 garbled (symbols inside words, words without vowels, Latin text where a CJK document should
 have CJK) is read by OCR instead; reread judges it by the document's language. A text file without any text
@@ -439,12 +440,14 @@ answer. A change of the users file through the API is refused with 409 when its 
 longer be an admin afterwards (an admin resets their own password under their account, not with
 `PUT /api/users/:name/password`). Tokens are stored as the SHA-256 of the whole secret;
 `violet user token add <user> <name> [--scope] [--expires]` prints one, `violet user token
-revoke <user> <name>` revokes it, `violet user add <name> [--role] [--password-stdin]`,
+revoke <user> <name>` revokes it, `violet user add <name> [--role] [--password-stdin] [--keep-library]`,
 `violet user password <name>` (the password on standard input), `violet user list|remove`
 manage users. The CLI runs as `VIOLET_USER`, else the OS user, with full access to that user's
 library, which must be a user once there is a users file; without one it works in the library
 of the implicit admin. Removing a user deletes nothing: their folder stays, their connectors
-stop running, and adding a user of that name again gives the library back. A user name is 1 to
+stop running, and adding a user of that name again gives the library back, but only with `keep_library: true`
+(`violet user add --keep-library`): without it a name in `left_libraries`, those without an
+account whose library is still there, is a 409, so that nobody else gets those documents by accident. A user name is 1 to
 64 letters, digits, `.`, `_` or `-`, not starting with `.`.
 
 `areas` in `/api/me` are the areas of the documents of the user's library. `/api/areas` answers

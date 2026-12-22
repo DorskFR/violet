@@ -30,6 +30,7 @@ use crate::app::blocking;
 use crate::auth::{Role, Scope, User};
 use crate::login::{self, check_password};
 use crate::ops::{self, Patch};
+use crate::watcher::finished_name;
 use crate::{App, Error, Result, Server, pipeline, scan, users};
 
 const UPLOAD_LIMIT: usize = 200 * 1024 * 1024;
@@ -753,7 +754,7 @@ fn upload_name(given: Option<&str>) -> String {
 		.rsplit(['/', '\\'])
 		.next()
 		.unwrap_or_default();
-	let name = naming::sanitize(last);
+	let name = finished_name(&naming::sanitize(last));
 	if name.is_empty() {
 		"upload".into()
 	} else {
@@ -1150,6 +1151,8 @@ struct UsersAnswer {
 	/// Whether the library has a users file; without one everyone is the implicit admin.
 	configured: bool,
 	users: Vec<users::UserView>,
+	/// Names without an account whose library is still there.
+	left_libraries: Vec<String>,
 }
 
 async fn list_users(
@@ -1157,8 +1160,12 @@ async fn list_users(
 	Extension(user): Extension<User>,
 ) -> Result<Json<UsersAnswer>> {
 	admin(&user)?;
-	let listed = blocking(&app, |app| users::list(&app.auth)).await?;
+	let (listed, left_libraries) = blocking(&app, |app| {
+		Ok((users::list(&app.auth)?, users::left_libraries(app)?))
+	})
+	.await?;
 	Ok(Json(UsersAnswer {
+		left_libraries,
 		configured: listed.is_some(),
 		users: listed.unwrap_or_default(),
 	}))
@@ -1171,6 +1178,9 @@ struct NewUser {
 	role: Role,
 	#[serde(default)]
 	password: Option<String>,
+	/// Gives the account the library a removed user of that name left.
+	#[serde(default)]
+	keep_library: bool,
 }
 
 async fn add_user(
@@ -1190,6 +1200,7 @@ async fn add_user(
 	};
 	let entry = blocking(&app, move |app| {
 		let check = |users: &crate::auth::Users| keeps_admin(app, &credentials, users);
+		users::may_take(app, &body.name, body.keep_library)?;
 		users::add(app, &user, &check, &body.name, body.role, password)
 	})
 	.await?;

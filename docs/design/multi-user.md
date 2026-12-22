@@ -206,7 +206,7 @@ last admin cannot demote or remove themselves).
 - Every request works in the library of the user it runs as. A document of another library is
   not in that index and answers 404.
 - Removing a user stops the work of their library and deletes nothing; adding the name again
-  gives it back.
+  gives it back once the admin confirms it is for the same person.
 - A root laid out with one library (`library/`, `inbox/`, … at the root) is moved into
   `users/<name>/` at startup, `<name>` being `VIOLET_MIGRATE_TO` or else the only admin of the
   users file; violet refuses to start when that is ambiguous. Each item is renamed, never

@@ -5,6 +5,7 @@ pub mod app;
 pub mod auth;
 pub mod cache;
 pub mod connectors;
+pub mod delivery;
 pub mod error;
 pub mod extract;
 pub mod http;

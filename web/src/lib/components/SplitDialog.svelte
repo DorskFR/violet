@@ -114,7 +114,7 @@
 		align-items: center;
 		gap: var(--sp-1);
 		padding: var(--sp-2);
-		border-radius: var(--radius-md);
+		border-radius: var(--r-md);
 		background: var(--bg-elevated);
 	}
 	.thumb.alt {
@@ -127,7 +127,7 @@
 		object-fit: contain;
 		background: var(--bg);
 		border: 1px solid var(--border);
-		border-radius: var(--radius-sm);
+		border-radius: var(--r-sm);
 	}
 	.cut {
 		display: flex;

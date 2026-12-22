@@ -3,7 +3,7 @@
 
 use violet_core::{Index, MailStatus};
 
-use super::{Mailbox, Options};
+use super::{Mailbox, Options, Reach};
 use crate::Result;
 use crate::connectors::{
 	BoxFuture, Choice, ConnectorConfig, Counts, KindView, OptionInput, OptionSpec, Report, Run,
@@ -151,7 +151,11 @@ pub fn kind() -> KindView {
 }
 
 /// The mailbox a connector of this kind describes.
-pub fn mailbox(config: &ConnectorConfig, siblings: Vec<String>) -> anyhow::Result<Mailbox> {
+pub fn mailbox(
+	config: &ConnectorConfig,
+	siblings: Vec<String>,
+	reach: Reach,
+) -> anyhow::Result<Mailbox> {
 	let options = Options::parse(&config.options).map_err(anyhow::Error::msg)?;
 	let credentials = config.credentials();
 	Ok(Mailbox {
@@ -166,6 +170,7 @@ pub fn mailbox(config: &ConnectorConfig, siblings: Vec<String>) -> anyhow::Resul
 		tags: config.tags.clone(),
 		rules: options.rules,
 		siblings,
+		reach,
 	})
 }
 
@@ -173,12 +178,18 @@ pub struct Imap;
 
 impl Runner for Imap {
 	fn check(&self, config: &ConnectorConfig) -> anyhow::Result<()> {
-		mailbox(config, Vec::new()).map(drop)
+		mailbox(config, Vec::new(), Reach::Anywhere).map(drop)
 	}
 
 	fn run<'a>(&'a self, run: Run<'a>) -> BoxFuture<'a, anyhow::Result<Report>> {
 		Box::pin(async move {
-			let mailbox = mailbox(run.config, run.siblings)?;
+			let auth = &run.app.auth;
+			let reach = if auth.owned_by_admin(run.app.user.as_deref())? {
+				Reach::Anywhere
+			} else {
+				Reach::Internet(auth.config().mail_networks.clone())
+			};
+			let mailbox = mailbox(run.config, run.siblings, reach)?;
 			let report = super::sync(run.app, &mailbox, run.still).await?;
 			Ok(Report {
 				listed: report.mails,
