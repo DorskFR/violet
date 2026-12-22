@@ -5,3 +5,6 @@ if [ -n "$(git diff --cached --name-only --diff-filter=ACMR -- '*.rs')" ]; then
 fi
 web=$(git diff --cached --name-only --diff-filter=ACMR --relative=web/ -- 'web/*.ts' 'web/*.js' 'web/*.json' 'web/*.svelte')
 [ -z "$web" ] || (cd web && printf '%s\n' "$web" | xargs npx biome check --no-errors-on-unmatched)
+if git diff --cached --name-only --diff-filter=ACMRD -- web/ | grep -qE '^web/(src/.*\.(svelte|css)$|tsumikit-lint\.|package(-lock)?\.json$)'; then
+    (cd web && npm run --silent lint:design)
+fi
