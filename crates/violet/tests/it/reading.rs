@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use violet::watcher::{self, Scanner};
-use violet::{Error, Models, ops, pipeline};
+use violet::{Error, Models, pipeline, status};
 use violet_core::TextSource;
 
 use crate::common::{Fake, Harness, analysis, is_ocr, text_pdf, user_text};
@@ -77,7 +77,7 @@ async fn an_answer_without_documents_fails_the_job_and_keeps_the_file() {
 	assert!(harness.documents().is_empty());
 	assert!(harness.entries().is_empty());
 	assert_eq!(harness.inbox(), ["Statement_Jul 2018.pdf"]);
-	let status = ops::status(&harness.app, harness.app.model_status().await).unwrap();
+	let status = status::status(&harness.app, harness.app.model_status().await).unwrap();
 	assert_eq!(status.jobs.failed, 1);
 	let failed = status.failed[0].error.as_deref().unwrap();
 	assert!(failed.contains("no page in a document"), "{failed}");

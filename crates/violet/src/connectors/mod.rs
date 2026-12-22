@@ -8,6 +8,7 @@
 pub mod config;
 pub mod kinds;
 pub mod moneyforward;
+pub mod router;
 pub mod schedule;
 pub mod session;
 
@@ -34,7 +35,7 @@ pub use schedule::Schedule;
 
 use crate::app::blocking;
 use crate::auth::User;
-use crate::delivery::Delivery;
+use crate::inbox::delivery::Delivery;
 use crate::watcher::finished_name;
 use crate::{App, Error, Result};
 

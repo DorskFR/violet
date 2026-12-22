@@ -195,7 +195,7 @@ impl App {
 		if fresh {
 			app.reindex()?;
 		}
-		if locked && let Err(error) = crate::ops::recover(&app) {
+		if locked && let Err(error) = crate::change::recover(&app) {
 			tracing::error!(%error, "a change that did not finish could not be rolled back");
 		}
 		Ok(app)

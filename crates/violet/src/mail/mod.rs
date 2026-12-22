@@ -7,6 +7,7 @@ pub mod imap;
 pub mod kind;
 pub mod mime;
 pub mod reach;
+pub mod router;
 
 use std::sync::Arc;
 
@@ -18,7 +19,7 @@ use imap::{Criteria, Session};
 pub use reach::Reach;
 
 use crate::app::blocking;
-use crate::delivery::Delivery;
+use crate::inbox::delivery::Delivery;
 use crate::{App, Error, Result};
 
 pub const RETIRED_CONFIG_ENV: &str = "VIOLET_MAIL_CONFIG";

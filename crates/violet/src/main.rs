@@ -8,10 +8,12 @@ use clap::{Args, Parser, Subcommand};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
+use violet::activity;
 use violet::auth::{AuthConfig, LoginMode, Network, Role, Scope};
+use violet::documents::{self, Patch};
 use violet::login;
-use violet::ops::{self, Patch};
 use violet::pipeline::{self, Outcome};
+use violet::status;
 use violet::{App, Models, Server, http, users, watcher};
 use violet_core::{Query, naming};
 use violet_model::ModelConfig;
@@ -637,7 +639,7 @@ fn reindex(app: &App) -> anyhow::Result<()> {
 	Ok(())
 }
 
-fn print_document(view: &ops::DocumentView) {
+fn print_document(view: &documents::DocumentView) {
 	println!("{}\t{}", view.sidecar.id, view.path.display());
 }
 
@@ -708,12 +710,12 @@ async fn main() -> anyhow::Result<()> {
 				.map(|group| page_group(group))
 				.collect::<anyhow::Result<Vec<_>>>()?;
 			let app = app()?;
-			for id in ops::split(&app, id, &groups)?.result.documents {
-				print_document(&ops::document(&app, id)?);
+			for id in documents::split(&app, id, &groups)?.result.documents {
+				print_document(&documents::document(&app, id)?);
 			}
 		}
 		Command::Rotate { id, pages, degrees } => {
-			print_document(&ops::rotate(app()?.as_ref(), id, &pages, degrees)?.result);
+			print_document(&documents::rotate(app()?.as_ref(), id, &pages, degrees)?.result);
 		}
 		Command::Move {
 			id,
@@ -733,11 +735,11 @@ async fn main() -> anyhow::Result<()> {
 				tags,
 				facts: None,
 			};
-			print_document(&ops::update(app()?.as_ref(), id, patch)?.result);
+			print_document(&documents::update(app()?.as_ref(), id, patch)?.result);
 		}
 		Command::Reread { ids } => reread(&app()?, &ids).await?,
 		Command::Reanalyze { ids, all, since } => reanalyze(&app()?, ids, all, since).await?,
-		Command::Undo { entry } => println!("{}", ops::undo(app()?.as_ref(), entry)?.summary),
+		Command::Undo { entry } => println!("{}", activity::undo(app()?.as_ref(), entry)?.summary),
 		Command::User { command } => user_command(&server, command)?,
 		Command::SetupToken => {
 			if !server.auth.needs_setup()? {
@@ -748,7 +750,7 @@ async fn main() -> anyhow::Result<()> {
 		Command::Status => {
 			let app = app()?;
 			let model = app.model_status().await;
-			let status = ops::status(&app, model)?;
+			let status = status::status(&app, model)?;
 			println!("violet {}", status.version);
 			println!("inbox\t{}", status.inbox);
 			println!(

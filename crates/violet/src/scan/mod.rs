@@ -2,6 +2,7 @@
 
 #[cfg(test)]
 mod fake;
+pub mod router;
 pub mod sane;
 
 use std::collections::HashMap;
@@ -9,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use sane::{Connection, Constraint, Format, Frame, Host, OptionDescriptor, Timeouts, Value};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use tokio::sync::Semaphore;
@@ -19,7 +21,6 @@ use violet_pdf::{Pixels, Raster, ScannedPage};
 use crate::app::blocking;
 use crate::auth::User;
 use crate::{App, Error, Result};
-use sane::{Connection, Constraint, Format, Frame, Host, OptionDescriptor, Timeouts, Value};
 
 pub const HOSTS_FILE: &str = ".scanners.json";
 pub const MAX_HOSTS: usize = 32;

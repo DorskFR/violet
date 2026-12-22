@@ -7,7 +7,8 @@ use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
-use violet::ops::{self, Patch};
+use violet::activity;
+use violet::documents::{self, Patch};
 use violet::{App, Error, Models, pipeline};
 use violet_core::{Action, hash};
 
@@ -78,7 +79,7 @@ async fn filed(fake: &Fake) -> (Harness, Uuid, Vec<u8>) {
 async fn reading_again_refiles_the_document_whole_and_undo_puts_it_back() {
 	let fake = leaflet_fake().await;
 	let (harness, id, pdf) = filed(&fake).await;
-	let before = ops::document(&harness.app, id).unwrap();
+	let before = documents::document(&harness.app, id).unwrap();
 
 	harness.clock.advance(time::Duration::seconds(1));
 	let changed = pipeline::reanalyze(&harness.app, id).await.unwrap();
@@ -140,7 +141,7 @@ async fn reading_again_refiles_the_document_whole_and_undo_puts_it_back() {
 	assert_eq!(again.entry, None);
 	assert_eq!(harness.entries().len(), 2);
 
-	let undo = ops::undo(&harness.app, entry.id).unwrap();
+	let undo = activity::undo(&harness.app, entry.id).unwrap();
 	assert_eq!(kind(&undo), "undo");
 	assert_eq!(harness.paths(), [WHOLE]);
 	assert_eq!(harness.documents()[0].1, before.sidecar);
@@ -156,7 +157,7 @@ async fn a_near_duplicate_mark_survives_reading_again() {
 		tags: Some(vec!["near-duplicate".into(), "paris".into()]),
 		..Patch::default()
 	};
-	ops::update(&harness.app, id, tags).unwrap();
+	documents::update(&harness.app, id, tags).unwrap();
 	let changed = pipeline::reanalyze(&harness.app, id).await.unwrap();
 	assert_eq!(
 		changed.result.sidecar.tags,
@@ -214,7 +215,7 @@ async fn a_change_made_while_the_model_works_wins() {
 			title: Some("Mine".into()),
 			..Patch::default()
 		};
-		ops::update(app, *id, patch).unwrap();
+		documents::update(app, *id, patch).unwrap();
 		analysis(vec![leaflet(&[1, 2, 3, 4])], &[])
 	})
 	.await;

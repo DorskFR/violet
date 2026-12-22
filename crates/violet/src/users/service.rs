@@ -8,12 +8,13 @@ use serde::Serialize;
 use time::OffsetDateTime;
 use violet_core::{ConnectorStore, Entry};
 
+use super::types::UserView;
 use crate::auth::{
 	Account, Actor, Role, Scope, StoredPasskey, Token, USERS_FILE, User, Users, new_token,
 	valid_label, valid_name, valid_user,
 };
 use crate::migrate::USERS_DIR;
-use crate::{App, Error, Result, ops};
+use crate::{App, Error, Result, change};
 
 /// A check on the users file a change would write, refusing it with an error.
 pub type Check<'a> = &'a dyn Fn(&Users) -> Result<()>;
@@ -22,64 +23,6 @@ pub const NO_CHECK: Check<'static> = &|_| Ok(());
 
 pub const LAST_WAY_IN: &str =
 	"this is your last way to sign in: set a password or add another passkey first";
-
-#[derive(Debug, Clone, Serialize)]
-pub struct TokenView {
-	pub name: String,
-	pub scope: Scope,
-	#[serde(with = "time::serde::rfc3339::option")]
-	pub expires: Option<OffsetDateTime>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct UserView {
-	pub name: String,
-	pub role: Role,
-	/// Whether the user has a password.
-	pub password: bool,
-	pub passkeys: Vec<String>,
-	pub tokens: Vec<TokenView>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct PasskeyView {
-	pub name: String,
-	#[serde(with = "time::serde::rfc3339")]
-	pub created: OffsetDateTime,
-}
-
-impl From<&StoredPasskey> for PasskeyView {
-	fn from(passkey: &StoredPasskey) -> Self {
-		Self {
-			name: passkey.name.clone(),
-			created: passkey.created,
-		}
-	}
-}
-
-impl From<&Account> for UserView {
-	fn from(account: &Account) -> Self {
-		Self {
-			name: account.name.clone(),
-			role: account.role,
-			password: account.password.is_some(),
-			passkeys: account
-				.passkeys
-				.iter()
-				.map(|passkey| passkey.name.clone())
-				.collect(),
-			tokens: account
-				.tokens
-				.iter()
-				.map(|token| TokenView {
-					name: token.name.clone(),
-					scope: token.scope,
-					expires: token.expires,
-				})
-				.collect(),
-		}
-	}
-}
 
 /// The users, without token hashes; none without a users file.
 pub fn list(auth: &crate::auth::Auth) -> Result<Option<Vec<UserView>>> {
@@ -182,7 +125,7 @@ fn edit_users(
 	edit(&mut users)?;
 	users.validate()?;
 	check(&users)?;
-	ops::write_settings(
+	change::write_settings(
 		app,
 		&mut index,
 		by,

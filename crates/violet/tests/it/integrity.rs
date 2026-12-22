@@ -3,8 +3,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use uuid::Uuid;
+use violet::activity;
 use violet::app::ModelStatus;
-use violet::ops::{self, Patch};
+use violet::change;
+use violet::documents::{self, Patch};
+use violet::status;
 use violet::{Error, Models, Server};
 use violet_core::{Pending, Query, Sidecar, Step};
 
@@ -64,7 +67,7 @@ async fn two_documents() -> (Harness, Uuid, Uuid) {
 	let second = harness
 		.one("two.pdf", &text_pdf(&["beta page", "gamma page"]))
 		.await;
-	ops::update(
+	documents::update(
 		&harness.app,
 		second,
 		Patch {
@@ -78,7 +81,7 @@ async fn two_documents() -> (Harness, Uuid, Uuid) {
 }
 
 fn folder_of(harness: &Harness, id: Uuid) -> PathBuf {
-	let path = ops::document(&harness.app, id).unwrap().path;
+	let path = documents::document(&harness.app, id).unwrap().path;
 	harness
 		.app
 		.library
@@ -92,9 +95,12 @@ async fn a_merge_that_fails_after_stashing_a_parent_leaves_the_library_as_it_was
 	let before = snapshot(&harness);
 	let entries = harness.entries();
 
-	let first_sha = ops::document(&harness.app, first).unwrap().sidecar.sha256;
+	let first_sha = documents::document(&harness.app, first)
+		.unwrap()
+		.sidecar
+		.sha256;
 	let locked = ReadOnly::new(&folder_of(&harness, second));
-	assert!(ops::merge(&harness.app, &[first, second]).is_err());
+	assert!(documents::merge(&harness.app, &[first, second]).is_err());
 	drop(locked);
 	assert!(
 		harness
@@ -106,9 +112,9 @@ async fn a_merge_that_fails_after_stashing_a_parent_leaves_the_library_as_it_was
 	assert_eq!(harness.entries(), entries);
 	assert_eq!(pending(&harness), None);
 
-	let merged = ops::merge(&harness.app, &[first, second]).unwrap();
+	let merged = documents::merge(&harness.app, &[first, second]).unwrap();
 	assert_eq!(harness.paths(), ["Unsorted/Undated/one.pdf"]);
-	ops::undo(&harness.app, merged.entry.unwrap()).unwrap();
+	activity::undo(&harness.app, merged.entry.unwrap()).unwrap();
 	assert_eq!(snapshot(&harness).0.len(), 2);
 	assert_eq!(
 		harness.paths(),
@@ -127,14 +133,14 @@ async fn a_split_that_cannot_stash_its_parent_takes_the_parts_back() {
 	let entries = harness.entries();
 
 	let locked = ReadOnly::new(&harness.app.library.originals());
-	assert!(ops::split(&harness.app, id, &[vec![1], vec![2, 3]]).is_err());
+	assert!(documents::split(&harness.app, id, &[vec![1], vec![2, 3]]).is_err());
 	drop(locked);
 
 	assert_eq!(snapshot(&harness), before);
 	assert_eq!(harness.entries(), entries);
 	assert_eq!(pending(&harness), None);
 	assert_eq!(
-		ops::split(&harness.app, id, &[vec![1], vec![2, 3]])
+		documents::split(&harness.app, id, &[vec![1], vec![2, 3]])
 			.unwrap()
 			.result
 			.documents
@@ -146,23 +152,23 @@ async fn a_split_that_cannot_stash_its_parent_takes_the_parts_back() {
 #[tokio::test]
 async fn an_undo_that_fails_midway_keeps_the_change_and_its_undo() {
 	let (harness, first, second) = two_documents().await;
-	let merged = ops::merge(&harness.app, &[first, second]).unwrap();
+	let merged = documents::merge(&harness.app, &[first, second]).unwrap();
 	let entry = merged.entry.unwrap();
 	let after = snapshot(&harness);
 	let entries = harness.entries();
 
 	let locked = ReadOnly::new(&harness.app.library.originals());
-	assert!(ops::undo(&harness.app, entry).is_err());
+	assert!(activity::undo(&harness.app, entry).is_err());
 	drop(locked);
 
 	assert_eq!(snapshot(&harness), after);
 	assert_eq!(harness.entries(), entries);
 	assert_eq!(pending(&harness), None);
-	let activity = ops::activity(&harness.app, 1).unwrap();
+	let activity = activity::activity(&harness.app, 1).unwrap();
 	assert_eq!(activity[0].entry.id, entry);
 	assert!(activity[0].undoable);
 
-	ops::undo(&harness.app, entry).unwrap();
+	activity::undo(&harness.app, entry).unwrap();
 	assert_eq!(
 		harness.paths(),
 		[
@@ -183,7 +189,7 @@ async fn a_change_cut_short_by_a_crash_is_rolled_back_on_the_next_open() {
 		let mut merged = one_sidecar.clone();
 		merged.id = Uuid::new_v4();
 		let mut index = app.index();
-		let mut change = ops::Change::begin(&app, &mut index).unwrap();
+		let mut change = change::Change::begin(&app, &mut index).unwrap();
 		change
 			.create(Path::new("Unsorted/Undated/merged.pdf"), b"%PDF-", &merged)
 			.unwrap();
@@ -191,7 +197,7 @@ async fn a_change_cut_short_by_a_crash_is_rolled_back_on_the_next_open() {
 		std::mem::forget(change);
 	}
 	assert!(pending(&harness).is_some());
-	let status = ops::status(&harness.app, ModelStatus::default()).unwrap();
+	let status = status::status(&harness.app, ModelStatus::default()).unwrap();
 	assert!(status.journal.unwrap().contains("did not finish"));
 
 	harness.reopen(Models::default());
@@ -199,12 +205,12 @@ async fn a_change_cut_short_by_a_crash_is_rolled_back_on_the_next_open() {
 	assert_eq!(harness.entries(), entries);
 	assert_eq!(pending(&harness), None);
 	assert_eq!(
-		ops::status(&harness.app, ModelStatus::default())
+		status::status(&harness.app, ModelStatus::default())
 			.unwrap()
 			.journal,
 		None
 	);
-	assert!(ops::merge(&harness.app, &[first, second]).is_ok());
+	assert!(documents::merge(&harness.app, &[first, second]).is_ok());
 }
 
 #[tokio::test]
@@ -215,12 +221,12 @@ async fn a_leftover_change_is_rolled_back_before_the_next_one() {
 		let app = harness.app.clone();
 		let (one, one_sidecar) = app.index().get(first).unwrap().unwrap();
 		let mut index = app.index();
-		let mut change = ops::Change::begin(&app, &mut index).unwrap();
+		let mut change = change::Change::begin(&app, &mut index).unwrap();
 		change.remove(&one, &one_sidecar).unwrap();
 		std::mem::forget(change);
 	}
 	assert_eq!(harness.paths(), ["Housing/2024/2024-03-14 two.pdf"]);
-	ops::delete(&harness.app, second).unwrap();
+	documents::delete(&harness.app, second).unwrap();
 	assert_eq!(harness.paths(), ["Unsorted/Undated/one.pdf"]);
 	assert_eq!(snapshot(&harness).0[0], before.0[1]);
 }
@@ -228,7 +234,7 @@ async fn a_leftover_change_is_rolled_back_before_the_next_one() {
 #[tokio::test]
 async fn a_change_that_reached_the_journal_is_kept_on_the_next_open() {
 	let (mut harness, first, second) = two_documents().await;
-	let merged = ops::merge(&harness.app, &[first, second]).unwrap();
+	let merged = documents::merge(&harness.app, &[first, second]).unwrap();
 	let after = snapshot(&harness);
 	harness
 		.app
@@ -309,10 +315,10 @@ async fn an_unreadable_journal_line_stops_undo_and_shows_in_status() {
 	lines.insert(1, r#"{"id":"not an entry"}"#);
 	std::fs::write(&journal, lines.join("\n") + "\n").unwrap();
 
-	let status = ops::status(&harness.app, ModelStatus::default()).unwrap();
+	let status = status::status(&harness.app, ModelStatus::default()).unwrap();
 	let problem = status.journal.unwrap();
 	assert!(problem.contains("line 2"), "{problem}");
-	assert!(ops::activity(&harness.app, 10).is_err());
-	assert!(ops::undo(&harness.app, entry).is_err());
+	assert!(activity::activity(&harness.app, 10).is_err());
+	assert!(activity::undo(&harness.app, entry).is_err());
 	assert_eq!(snapshot(&harness), before);
 }
