@@ -454,7 +454,7 @@
 		inline-size: 100%;
 		block-size: auto;
 		border: 1px solid var(--border);
-		border-radius: var(--radius-sm);
+		border-radius: var(--r-sm);
 		background: var(--bg-elevated);
 	}
 </style>

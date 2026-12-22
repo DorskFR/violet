@@ -717,7 +717,7 @@
 	.entry {
 		padding: var(--sp-3);
 		border: 1px solid var(--border);
-		border-radius: var(--radius-md);
+		border-radius: var(--r-md);
 	}
 	.entry-fields {
 		display: grid;

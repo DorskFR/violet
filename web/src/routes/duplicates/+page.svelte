@@ -245,7 +245,7 @@
 		gap: var(--sp-3);
 		padding: var(--sp-3);
 		border: 1px solid var(--border);
-		border-radius: var(--radius-md);
+		border-radius: var(--r-lg);
 	}
 	.sides {
 		display: grid;
@@ -260,11 +260,6 @@
 	}
 	.thumb {
 		display: block;
-		border-radius: var(--radius-sm);
-	}
-	.thumb:focus-visible {
-		outline: 2px solid var(--accent);
-		outline-offset: 2px;
 	}
 	.details {
 		display: flex;

@@ -55,7 +55,7 @@
 		gap: var(--sp-3);
 		align-items: start;
 		padding: var(--sp-3);
-		border-radius: var(--radius-md);
+		border-radius: var(--r-md);
 		color: var(--text);
 		text-decoration: none;
 	}
