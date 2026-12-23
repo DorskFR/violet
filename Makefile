@@ -1,6 +1,6 @@
 LOCK := flock $(HOME)/.cache/violet-build.lock
 
-.PHONY: ui build lint test fmt run dev image
+.PHONY: ui build lint test gate gate/all fmt run dev image
 
 ui:  ## Build the UI that the server embeds
 	cd web && npm ci && npm run build
@@ -20,6 +20,11 @@ lint:
 test:
 	$(LOCK) cargo test --workspace
 	cd web && npm test
+
+gate:  ## Lint and test, as the push hook does. Skipped when this exact tree already passed
+	@$$(command -v gate-once && echo --) make --no-print-directory gate/all
+
+gate/all: lint test
 
 run:  ## Server on :8080 over ./library
 	$(LOCK) cargo run -p violet -- serve --library ./library

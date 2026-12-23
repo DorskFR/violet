@@ -14,7 +14,7 @@ This project follows kihon (`~/Documents/kihon`, from `github.com/DorskFR/kihon`
 - A domain of the server is a folder in `crates/violet/src/`: `types.rs` (data), `router.rs`
   (HTTP in and out), `service.rs` (rules, no HTTP types). Storage is `violet-core` and
   `change.rs`; `http.rs` holds what all routers share.
-- Commands: `make lint`, `make test`, `make run` (server on :8080 over `./library`), `make dev`
+- Commands: `make lint`, `make test`, `make gate` (both), `make run` (server on :8080 over `./library`), `make dev`
   (Vite on :5173 proxying `/api`). Cargo runs under `flock ~/.cache/violet-build.lock`; use the
   Makefile targets or the same `flock` prefix.
 - Deploy: the `violet` overlay in the infra repo, image `ghcr.io/dorskfr/violet:<ver>`, library
