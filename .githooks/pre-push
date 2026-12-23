@@ -1,4 +1,2 @@
 #!/bin/sh
-set -e
-make lint
-make test
+exec $(command -v gate-once && echo --pushed --) make --no-print-directory gate/all
