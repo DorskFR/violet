@@ -1,7 +1,7 @@
 {
 	"name": "violet-web",
 	"private": true,
-	"version": "0.19.0",
+	"version": "0.19.1",
 	"license": "MIT",
 	"type": "module",
 	"imports": {
@@ -24,7 +24,7 @@
 		"i18n": "paraglide-js compile --project ./project.inlang --outdir ./src/lib/paraglide --strategy baseLocale"
 	},
 	"dependencies": {
-		"@dorsk/hmm": "^0.14.0",
+		"@dorsk/hmm": "^0.16.0",
 		"@dorsk/kagi": "github:DorskFR/kagi#v0.5.0",
 		"@dorsk/tsumikit": "^0.122.1"
 	},
