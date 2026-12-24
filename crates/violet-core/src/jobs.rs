@@ -47,6 +47,8 @@ pub struct Job {
 const SECOND: i64 = 1_000_000_000;
 const FIRST_RETRY: i64 = 60 * SECOND;
 const LAST_RETRY: i64 = 30 * 60 * SECOND;
+/// With these waits, about a day.
+const MAX_RETRIES: u32 = 52;
 
 /// How often the process may stop while it works a job before the job is given up.
 pub const MAX_CRASHES: u32 = 3;
@@ -176,28 +178,35 @@ impl JobQueue {
 		self.finish(id, JobState::Failed, Some(error))
 	}
 	/// A job back to pending that could not be done for now, such as while a model is away. It
-	/// waits a minute before the next try, then twice as long each time, up to half an hour.
-	pub fn postpone(&self, id: i64, error: &str) -> crate::Result<()> {
-		let changed = self.state.store.write(|tx| {
+	/// waits a minute before the next try, then twice as long each time, up to half an hour,
+	/// and after about a day it fails. Returns whether it is tried again.
+	pub fn postpone(&self, id: i64, error: &str) -> crate::Result<bool> {
+		let waits = self.state.store.write(|tx| {
 			let Some(row) = tx.first(
 				"SELECT retries FROM jobs WHERE library = ?1 AND id = ?2",
 				values![&self.state.library, id],
 			)?
 			else {
-				return Ok(0);
+				return Ok(None);
 			};
-			let doublings = row.u32(0)?.min(16);
+			let retries = row.u32(0)?;
+			if retries >= MAX_RETRIES {
+				return Ok(Some(false));
+			}
+			let doublings = retries.min(16);
 			let wait = (FIRST_RETRY << doublings).min(LAST_RETRY);
 			tx.execute(
 				"UPDATE jobs SET state = 'pending', error = ?3, updated_at = ?4, crashes = 0,
 				 retries = retries + 1, retry_at = ?5 WHERE library = ?1 AND id = ?2",
 				values![&self.state.library, id, error, now(), now() + wait],
-			)
+			)?;
+			Ok(Some(true))
 		})?;
-		if changed == 0 {
-			return Err(crate::Error::NotFound(format!("job {id}")));
+		match waits {
+			Some(true) => Ok(true),
+			Some(false) => self.fail(id, error).map(|()| false),
+			None => Err(crate::Error::NotFound(format!("job {id}"))),
 		}
-		Ok(())
 	}
 	/// Jobs a dead process left running back to pending, at startup. One that was running each
 	/// of the last [`MAX_CRASHES`] times fails instead: it is what stops the process. Returns
@@ -557,6 +566,8 @@ mod tests {
 		assert_eq!(queue.claim().unwrap().unwrap().id, id);
 		queue.postpone(id, "model is away").unwrap();
 		assert_eq!(minutes(id), 1, "a finished job starts over");
+		while queue.postpone(id, "model is away").unwrap() {}
+		assert_eq!(count(&queue, JobState::Failed), 1, "not for ever");
 	}
 
 	#[test]

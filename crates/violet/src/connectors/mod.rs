@@ -956,7 +956,8 @@ async fn fetch_new(
 	for sort in connector.missing() {
 		if handled.iter().any(|id| id.starts_with(sort.prefix)) {
 			report.errors.push(format!(
-				"the site lists no {} any more, but did before",
+				"the site lists no {0} any more, but did before; if that is right, leave {0} out in \
+				 the options",
 				sort.label
 			));
 		}

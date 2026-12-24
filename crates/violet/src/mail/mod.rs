@@ -73,14 +73,45 @@ pub struct MailView {
 /// once it is not.
 pub type Still<'a> = &'a (dyn Fn() -> bool + Send + Sync);
 
+/// The mails one run skipped and those that failed in it, as (folder, UIDVALIDITY, UID).
+#[derive(Default, Clone)]
+struct Seen {
+	skipped: Vec<(String, u32, u32)>,
+	failed: Vec<(String, u32, u32)>,
+}
+
 /// Syncs one mailbox now: takes what its rules match and is not handled yet into the inbox.
 pub async fn sync(app: &Arc<App>, mailbox: &Mailbox, still: Still<'_>) -> anyhow::Result<Report> {
 	let mut report = Report::default();
+	let waiting = {
+		let name = mailbox.name.clone();
+		blocking(app, move |app| Ok(app.state.mail_waiting(&name)?)).await?
+	};
 	let mut session = Session::connect(mailbox).await?;
+	let mut seen = Seen::default();
+	let mut complete = true;
 	for rule in &mailbox.rules {
-		if let Err(error) = sync_rule(app, &mut session, mailbox, rule, still, &mut report).await {
+		let synced = sync_rule(
+			app,
+			&mut session,
+			mailbox,
+			rule,
+			still,
+			&mut report,
+			&mut seen,
+		);
+		if let Err(error) = synced.await {
+			complete = false;
 			report.errors.push(format!("{}: {error:#}", rule.folder));
 		}
+	}
+	if complete {
+		seen.skipped.retain(|mail| !seen.failed.contains(mail));
+		let name = mailbox.name.clone();
+		insist(app, move |app| {
+			app.state.mail_settle(&name, &waiting, &seen.skipped)
+		})
+		.await?;
 	}
 	session.logout().await;
 	Ok(report)
@@ -113,6 +144,7 @@ async fn sync_rule(
 	rule: &Rule,
 	still: Still<'_>,
 	report: &mut Report,
+	seen: &mut Seen,
 ) -> anyhow::Result<()> {
 	let uidvalidity = session.select(&rule.folder).await?;
 	let criteria = criteria(rule, app.now().date());
@@ -160,6 +192,7 @@ async fn sync_rule(
 	for meta in session.fetch_meta(&fresh).await? {
 		anyhow::ensure!(still(), CHANGED);
 		report.mails += 1;
+		let this = (rule.folder.clone(), uidvalidity, meta.uid);
 		let mut row = MailRecord {
 			account: mailbox.name.clone(),
 			folder: rule.folder.clone(),
@@ -178,6 +211,7 @@ async fn sync_rule(
 		if meta.size > MAX_MAIL_BYTES {
 			row.detail = Some(format!("larger than {} MB", MAX_MAIL_BYTES / 1024 / 1024));
 			report.skipped += 1;
+			seen.skipped.push(this);
 			record(app, row).await?;
 			continue;
 		}
@@ -199,6 +233,7 @@ async fn sync_rule(
 			if taken {
 				row.detail = Some("already taken from another folder".into());
 				report.skipped += 1;
+				seen.skipped.push(this);
 				record(app, row).await?;
 				continue;
 			}
@@ -210,6 +245,7 @@ async fn sync_rule(
 				parsed.left_out.join("; ")
 			});
 			report.skipped += 1;
+			seen.skipped.push(this);
 			record(app, row).await?;
 			continue;
 		}
@@ -244,6 +280,7 @@ async fn sync_rule(
 				row.status = MailStatus::Failed;
 				row.error = Some(error.to_string());
 				report.failed += 1;
+				seen.failed.push(this);
 				report
 					.errors
 					.push(format!("{} UID {}: {error}", rule.folder, meta.uid));
@@ -306,7 +343,8 @@ pub fn view(app: &App) -> Result<MailView> {
 }
 
 /// Runs the mailbox of a handled mail again, which takes the mail if a rule still matches it,
-/// however old it is by now.
+/// however old it is by now. A mail that was taken is forgotten, and found again only while it
+/// is unmarked and young enough for the rule.
 pub fn reprocess(app: &App, id: i64) -> Result<ProcessedMail> {
 	let gone = || Error::NotFound(format!("processed mail {id}"));
 	let mail = app.state.mail_retry(id)?.ok_or_else(gone)?;

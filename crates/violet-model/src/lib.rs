@@ -45,6 +45,16 @@ impl Error {
 			Self::Answer(_) => false,
 		}
 	}
+
+	/// Whether it is the server that is away, and not this request that takes it too long: then
+	/// the work can wait for its return.
+	#[must_use]
+	pub fn is_away(&self) -> bool {
+		match self {
+			Self::Http(error) if error.is_timeout() => error.is_connect(),
+			_ => self.is_transient(),
+		}
+	}
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;

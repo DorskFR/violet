@@ -620,12 +620,17 @@ async fn only_the_mail_asked_for_is_fetched_again_however_old_it_is() {
 	home.rules = vec![rule("{}")];
 	assert_eq!(sync(&harness, &home).await, Report::default(), "too old");
 
-	let processed = mail::view(&harness.app).unwrap().processed;
-	let asked = processed.iter().find(|mail| mail.uid == 2).unwrap();
-	mail::reprocess(&harness.app, asked.id).unwrap();
+	let ask = || {
+		let processed = mail::view(&harness.app).unwrap().processed;
+		let asked = processed.iter().find(|mail| mail.uid == 2).unwrap();
+		mail::reprocess(&harness.app, asked.id).unwrap();
+	};
+	ask();
 	home.rules[0].from = Some("somebody else".into());
 	assert_eq!(sync(&harness, &home).await, Report::default(), "no match");
 	home.rules = vec![rule("{}")];
+	assert_eq!(sync(&harness, &home).await, Report::default(), "settled");
+	ask();
 	let again = sync(&harness, &home).await;
 	assert_eq!((again.mails, again.ingested), (1, 1));
 	let marked: Vec<bool> = fake
@@ -635,6 +640,48 @@ async fn only_the_mail_asked_for_is_fetched_again_however_old_it_is() {
 		.collect();
 	assert_eq!(marked, [false, true, false]);
 	assert_eq!(sync(&harness, &home).await, Report::default());
+}
+
+#[tokio::test]
+async fn a_mail_asked_for_again_reaches_every_rule() {
+	let harness = Harness::new(Models::default());
+	let fake = server().await;
+	let long_ago = today() - Duration::days(68);
+	for n in 0..2 {
+		let raw = html_mail(&format!("order-{n}@shop.example"), "shop@example.com");
+		fake.add("INBOX", long_ago, &raw);
+	}
+	let mut home = mailbox(fake.port, r#"{"max_age_days": 90}"#);
+	assert_eq!(sync(&harness, &home).await.skipped, 2);
+	home.rules = vec![rule("{}"), rule(r#"{"scope": "eml"}"#)];
+	let ask = |uid: u32| {
+		let processed = mail::view(&harness.app).unwrap().processed;
+		let mail = processed.iter().find(|mail| mail.uid == uid).unwrap();
+		mail::reprocess(&harness.app, mail.id).unwrap();
+	};
+	let shown = |uid: u32| {
+		let processed = mail::view(&harness.app).unwrap().processed;
+		processed.into_iter().find(|mail| mail.uid == uid).unwrap()
+	};
+	ask(1);
+	let run = sync(&harness, &home).await;
+	assert_eq!((run.mails, run.skipped, run.ingested), (2, 1, 1));
+	assert_eq!(shown(1).status, MailStatus::Ingested);
+
+	home.rules.pop();
+	ask(2);
+	assert_eq!(sync(&harness, &home).await.skipped, 1);
+	let left = shown(2);
+	assert_eq!((left.status, left.error), (MailStatus::Skipped, None));
+	assert_eq!(left.detail.as_deref(), Some("no attachment"));
+	assert_eq!(sync(&harness, &home).await, Report::default());
+
+	home.rules[0].from = Some("nobody".into());
+	ask(2);
+	assert_eq!(sync(&harness, &home).await, Report::default());
+	let gone = shown(2);
+	assert_eq!(gone.status, MailStatus::Skipped);
+	assert!(gone.detail.unwrap().contains("no rule finds it"));
 }
 
 #[tokio::test]

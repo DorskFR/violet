@@ -120,7 +120,7 @@ ID it takes the one Money Forward marks as active.
 | Withholding slip | `withholding:<id>` | `moneyforward-withholding-R07.pdf` (the 令和 year) |
 
 A list page without a single slip fails the run once a slip of that sort was fetched: the site
-changed or showed something else. The other sorts are still brought.
+changed or showed something else. The other sorts are still brought. When there really are none any more, leave the sort out in the options.
 
 A name falls back to the id of the document when its list entry tells no date. An answer that
 is not a PDF is recorded as failed and tried again on the next run.

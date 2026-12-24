@@ -379,7 +379,8 @@ async fn a_code_login_from_the_settings_lets_runs_file_documents_once_with_their
 	let emptied = &view(&harness)["connectors"][0];
 	assert_eq!(
 		emptied["last_error"],
-		"the site lists no payslips any more, but did before"
+		"the site lists no payslips any more, but did before; if that is right, leave payslips \
+		 out in the options"
 	);
 	assert_eq!(emptied["last_success"], healthy["last_success"]);
 }

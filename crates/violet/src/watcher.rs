@@ -283,7 +283,12 @@ enum End {
 fn finish(app: &App, id: i64, end: &End) -> violet_core::Result<()> {
 	match end {
 		End::Done => app.state.jobs().complete(id),
-		End::Later(error) => app.state.jobs().postpone(id, error),
+		End::Later(error) => {
+			if !app.state.jobs().postpone(id, error)? {
+				tracing::error!(job = id, error, "job failed");
+			}
+			Ok(())
+		}
 		End::Failed(error) => app.state.jobs().fail(id, error),
 	}
 }

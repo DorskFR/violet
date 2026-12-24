@@ -163,6 +163,7 @@ pub struct ConnectorHint {
 const MAIL_COLUMNS: &str = "id, account, folder, uidvalidity, uid, message_id, sender, subject, \
 	received, status, files, detail, error, processed_at";
 const WAITS: &str = "waits to be fetched again";
+const GONE: &str = "no rule finds it in the mailbox any more";
 const ITEM_COLUMNS: &str =
 	"id, connector, remote_id, sha256, title, date, status, detail, error, fetched_at";
 
@@ -277,7 +278,9 @@ impl LibraryState {
 		Ok(false)
 	}
 
-	/// Records a handled mail that put nothing in the inbox. Returns the row id.
+	/// Records a handled mail that put nothing in the inbox. Returns the row id. A failed mail
+	/// that another rule skips stays failed until [`mail_settle`](Self::mail_settle), so that
+	/// every rule gets to look at it.
 	pub fn mail_record(
 		&self,
 		record: &MailRecord,
@@ -297,7 +300,7 @@ impl LibraryState {
 		self.store.write(|tx| {
 			let before = tx.first(
 				"DELETE FROM mail_processed WHERE library = ?1 AND account = ?2 AND folder = ?3
-				 AND uidvalidity = ?4 AND uid = ?5 RETURNING status, skipped_by",
+				 AND uidvalidity = ?4 AND uid = ?5 RETURNING status, skipped_by, error",
 				values![
 					&self.library,
 					&record.account,
@@ -307,6 +310,18 @@ impl LibraryState {
 				],
 			)?;
 			let skipped_by = skipped_by(before.as_ref(), record)?;
+			let still_failed = match &before {
+				Some(row) if record.status == MailStatus::Skipped => {
+					MailStatus::parse(&row.text(0)?) == MailStatus::Failed
+				}
+				_ => false,
+			};
+			let (status, error) = if still_failed {
+				let error = before.as_ref().map(|row| row.opt_text(2)).transpose()?;
+				(MailStatus::Failed, error.flatten())
+			} else {
+				(record.status, record.error.clone())
+			};
 			let row = tx.first(
 				"INSERT INTO mail_processed (library, account, folder, uidvalidity, uid,
 				 message_id, sender, subject, received, status, files, detail, error, processed_at,
@@ -323,10 +338,10 @@ impl LibraryState {
 					&record.sender,
 					&record.subject,
 					&record.received,
-					record.status.as_str(),
+					status.as_str(),
 					record.files,
 					&record.detail,
-					&record.error,
+					error,
 					now(),
 					skipped_by
 				],
@@ -492,6 +507,50 @@ impl LibraryState {
 			.iter()
 			.map(|row| row.u32(0))
 			.collect()
+	}
+
+	/// The mails of an account that wait to be fetched again, by the id of their row.
+	pub fn mail_waiting(&self, account: &str) -> crate::Result<Vec<i64>> {
+		self.store
+			.read(|tx| {
+				tx.query(
+					"SELECT id FROM mail_processed WHERE library = ?1 AND account = ?2
+					 AND status = 'failed' AND error = ?3",
+					values![&self.library, account, WAITS],
+				)
+			})?
+			.iter()
+			.map(|row| row.int(0))
+			.collect()
+	}
+
+	/// Ends a run in which every rule of the account did its search. Its failed mails that no
+	/// rule takes are skipped ones now: those of `skipped` (folder, UIDVALIDITY, UID), and those
+	/// that were `waiting` when it began and that no rule found.
+	pub fn mail_settle(
+		&self,
+		account: &str,
+		waiting: &[i64],
+		skipped: &[(String, u32, u32)],
+	) -> crate::Result<()> {
+		self.store.write(|tx| {
+			for (folder, uidvalidity, uid) in skipped {
+				tx.execute(
+					"UPDATE mail_processed SET status = 'skipped', error = NULL
+					 WHERE library = ?1 AND account = ?2 AND folder = ?3 AND uidvalidity = ?4
+					 AND uid = ?5 AND status = 'failed'",
+					values![&self.library, account, folder, *uidvalidity, *uid],
+				)?;
+			}
+			for id in waiting {
+				tx.execute(
+					"UPDATE mail_processed SET status = 'skipped', error = NULL, detail = ?4
+					 WHERE library = ?1 AND id = ?2 AND status = 'failed' AND error = ?3",
+					values![&self.library, *id, WAITS, GONE],
+				)?;
+			}
+			Ok(())
+		})
 	}
 
 	/// Marks a mail that was not taken as one to look at again, and forgets one that was.
@@ -803,7 +862,18 @@ mod tests {
 		assert!(held("pdf") && !held("eml"));
 		record("eml", MailStatus::Failed);
 		assert!(held("pdf") && !held("eml"), "a failure is not a skip");
+		record("txt", MailStatus::Skipped);
+		assert_eq!(state.mail_failed("home", "INBOX", 7).unwrap(), [1]);
+		assert!(
+			!held("eml"),
+			"still to be tried again by the rule it failed for"
+		);
 		record("eml", MailStatus::Skipped);
+		assert!(held("pdf") && held("eml") && !held("both"));
+		state
+			.mail_settle("home", &[], &[("INBOX".into(), 7, 1)])
+			.unwrap();
+		assert!(state.mail_failed("home", "INBOX", 7).unwrap().is_empty());
 		assert!(held("pdf") && held("eml") && !held("both"));
 		record("both", MailStatus::Ingested);
 		assert!(held("pdf") && held("eml") && held("other"));
@@ -824,6 +894,16 @@ mod tests {
 		assert!(!held("pdf"), "asked for again");
 		assert_eq!(state.mail_failed("home", "INBOX", 7).unwrap(), [1]);
 		assert!(state.mail_failed("home", "INBOX", 8).unwrap().is_empty());
+		state.mail_settle("home", &[], &[]).unwrap();
+		assert_eq!(state.mail_failed("home", "INBOX", 7).unwrap(), [1]);
+		let waiting = state.mail_waiting("home").unwrap();
+		assert_eq!(waiting, [id]);
+		state.mail_settle("home", &waiting, &[]).unwrap();
+		let settled = state.mail_item(id).unwrap().unwrap();
+		assert_eq!(
+			(settled.status, settled.error, settled.detail.as_deref()),
+			(MailStatus::Skipped, None, Some(GONE))
+		);
 		record("pdf", MailStatus::Ingested);
 		let id = state.mail_processed(None, 1).unwrap()[0].id;
 		state.mail_retry(id).unwrap();

@@ -62,7 +62,7 @@ impl From<violet_pdf::Error> for Error {
 impl From<violet_model::Error> for Error {
 	fn from(error: violet_model::Error) -> Self {
 		let message = format!("model: {error}");
-		if error.is_transient() {
+		if error.is_away() {
 			Self::Unavailable(message)
 		} else {
 			Self::Internal(message)
