@@ -34,7 +34,7 @@ pub use sidecar::{
 };
 pub use state::{
 	ConnectorHint, ConnectorItem, ConnectorItemRecord, ConnectorItemStatus, LibraryState, MailHint,
-	MailRecord, MailStatus, ProcessedMail,
+	MailKey, MailRecord, MailStatus, ProcessedMail,
 };
 pub use store::{Database, Store};
 

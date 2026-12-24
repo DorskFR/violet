@@ -12,7 +12,7 @@ pub mod router;
 use std::sync::Arc;
 
 use serde::Serialize;
-use violet_core::{MailHint, MailRecord, MailSource, MailStatus, ProcessedMail};
+use violet_core::{MailHint, MailKey, MailRecord, MailSource, MailStatus, ProcessedMail};
 
 pub use config::{MailAction, Options, Rule, Scope, Security};
 use imap::{Criteria, Session};
@@ -73,19 +73,19 @@ pub struct MailView {
 /// once it is not.
 pub type Still<'a> = &'a (dyn Fn() -> bool + Send + Sync);
 
-/// The mails one run skipped and those that failed in it, as (folder, UIDVALIDITY, UID).
+/// The mails one run skipped and those that failed in it.
 #[derive(Default, Clone)]
 struct Seen {
-	skipped: Vec<(String, u32, u32)>,
-	failed: Vec<(String, u32, u32)>,
+	skipped: Vec<MailKey>,
+	failed: Vec<MailKey>,
 }
 
 /// Syncs one mailbox now: takes what its rules match and is not handled yet into the inbox.
 pub async fn sync(app: &Arc<App>, mailbox: &Mailbox, still: Still<'_>) -> anyhow::Result<Report> {
 	let mut report = Report::default();
-	let waiting = {
+	let open = {
 		let name = mailbox.name.clone();
-		blocking(app, move |app| Ok(app.state.mail_waiting(&name)?)).await?
+		blocking(app, move |app| Ok(app.state.mail_open(&name)?)).await?
 	};
 	let mut session = Session::connect(mailbox).await?;
 	let mut seen = Seen::default();
@@ -105,11 +105,11 @@ pub async fn sync(app: &Arc<App>, mailbox: &Mailbox, still: Still<'_>) -> anyhow
 			report.errors.push(format!("{}: {error:#}", rule.folder));
 		}
 	}
-	if complete {
+	if complete && still() {
 		seen.skipped.retain(|mail| !seen.failed.contains(mail));
 		let name = mailbox.name.clone();
 		insist(app, move |app| {
-			app.state.mail_settle(&name, &waiting, &seen.skipped)
+			app.state.mail_settle(&name, &open, &seen.skipped)
 		})
 		.await?;
 	}

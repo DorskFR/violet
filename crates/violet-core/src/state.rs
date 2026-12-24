@@ -45,6 +45,9 @@ impl MailStatus {
 	}
 }
 
+/// A mail in an account: its folder, UIDVALIDITY and UID.
+pub type MailKey = (String, u32, u32);
+
 /// A mail to remember as handled.
 #[derive(Debug, Clone)]
 pub struct MailRecord {
@@ -509,45 +512,56 @@ impl LibraryState {
 			.collect()
 	}
 
-	/// The mails of an account that wait to be fetched again, by the id of their row.
-	pub fn mail_waiting(&self, account: &str) -> crate::Result<Vec<i64>> {
+	/// The failed mails of an account, those that wait to be fetched again among them.
+	pub fn mail_open(&self, account: &str) -> crate::Result<Vec<MailKey>> {
 		self.store
 			.read(|tx| {
 				tx.query(
-					"SELECT id FROM mail_processed WHERE library = ?1 AND account = ?2
-					 AND status = 'failed' AND error = ?3",
-					values![&self.library, account, WAITS],
+					"SELECT folder, uidvalidity, uid FROM mail_processed WHERE library = ?1
+					 AND account = ?2 AND status = 'failed'",
+					values![&self.library, account],
 				)
 			})?
 			.iter()
-			.map(|row| row.int(0))
+			.map(|row| Ok((row.text(0)?, row.u32(1)?, row.u32(2)?)))
 			.collect()
 	}
 
-	/// Ends a run in which every rule of the account did its search. Its failed mails that no
-	/// rule takes are skipped ones now: those of `skipped` (folder, UIDVALIDITY, UID), and those
-	/// that were `waiting` when it began and that no rule found.
+	/// Ends a run in which every rule of the account did its search. Of the mails that were
+	/// `open` when it began, those it `skipped` are skipped ones now, and so are those that
+	/// still wait because no rule found them. The latter are held back from no rule.
 	pub fn mail_settle(
 		&self,
 		account: &str,
-		waiting: &[i64],
-		skipped: &[(String, u32, u32)],
+		open: &[MailKey],
+		skipped: &[MailKey],
 	) -> crate::Result<()> {
+		if open.is_empty() {
+			return Ok(());
+		}
 		self.store.write(|tx| {
-			for (folder, uidvalidity, uid) in skipped {
-				tx.execute(
-					"UPDATE mail_processed SET status = 'skipped', error = NULL
-					 WHERE library = ?1 AND account = ?2 AND folder = ?3 AND uidvalidity = ?4
-					 AND uid = ?5 AND status = 'failed'",
-					values![&self.library, account, folder, *uidvalidity, *uid],
-				)?;
-			}
-			for id in waiting {
-				tx.execute(
-					"UPDATE mail_processed SET status = 'skipped', error = NULL, detail = ?4
-					 WHERE library = ?1 AND id = ?2 AND status = 'failed' AND error = ?3",
-					values![&self.library, *id, WAITS, GONE],
-				)?;
+			for mail in open {
+				let (folder, uidvalidity, uid) = mail;
+				let key = values![&self.library, account, folder, *uidvalidity, *uid];
+				if skipped.contains(mail) {
+					tx.execute(
+						"UPDATE mail_processed SET status = 'skipped', error = NULL,
+						 skipped_by = COALESCE(skipped_by, '')
+						 WHERE library = ?1 AND account = ?2 AND folder = ?3 AND uidvalidity = ?4
+						 AND uid = ?5 AND status = 'failed'",
+						key,
+					)?;
+				} else {
+					let mut values = key;
+					values.extend(values![WAITS, GONE]);
+					tx.execute(
+						"UPDATE mail_processed SET status = 'skipped', error = NULL, detail = ?7,
+						 skipped_by = COALESCE(skipped_by, '')
+						 WHERE library = ?1 AND account = ?2 AND folder = ?3 AND uidvalidity = ?4
+						 AND uid = ?5 AND status = 'failed' AND error = ?6",
+						values,
+					)?;
+				}
 			}
 			Ok(())
 		})
@@ -870,8 +884,21 @@ mod tests {
 		);
 		record("eml", MailStatus::Skipped);
 		assert!(held("pdf") && held("eml") && !held("both"));
+		let this: MailKey = ("INBOX".into(), 7, 1);
 		state
-			.mail_settle("home", &[], &[("INBOX".into(), 7, 1)])
+			.mail_settle("home", &[], std::slice::from_ref(&this))
+			.unwrap();
+		assert_eq!(
+			state.mail_open("home").unwrap(),
+			[this.clone()],
+			"failed later"
+		);
+		state
+			.mail_settle(
+				"home",
+				std::slice::from_ref(&this),
+				std::slice::from_ref(&this),
+			)
 			.unwrap();
 		assert!(state.mail_failed("home", "INBOX", 7).unwrap().is_empty());
 		assert!(held("pdf") && held("eml") && !held("both"));
@@ -896,9 +923,10 @@ mod tests {
 		assert!(state.mail_failed("home", "INBOX", 8).unwrap().is_empty());
 		state.mail_settle("home", &[], &[]).unwrap();
 		assert_eq!(state.mail_failed("home", "INBOX", 7).unwrap(), [1]);
-		let waiting = state.mail_waiting("home").unwrap();
-		assert_eq!(waiting, [id]);
-		state.mail_settle("home", &waiting, &[]).unwrap();
+		let open = state.mail_open("home").unwrap();
+		assert_eq!(open, [this]);
+		state.mail_settle("home", &open, &[]).unwrap();
+		assert!(!held("pdf"), "a rule that finds it later may take it");
 		let settled = state.mail_item(id).unwrap().unwrap();
 		assert_eq!(
 			(settled.status, settled.error, settled.detail.as_deref()),
