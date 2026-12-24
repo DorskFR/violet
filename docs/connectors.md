@@ -16,7 +16,7 @@ Adding, editing or removing one takes effect at once, without a restart.
 - Kind: `moneyforward`, see below, or `imap`, a mailbox, see [docs/mail.md](mail.md). Fixed
   once added.
 - Username and password: what to sign in to the site with. They are kept in
-  `.connectors.sqlite`. The password is never shown again: not in the settings, an API answer,
+  the [store](store.md). The password is never shown again: not in the settings, an API answer,
   a log or an error. Leaving it empty in an edit keeps it. Changing the username or the
   password drops the saved sign-in, so the connector needs Connect again (a mailbox signs in at
   each run and never needs Connect).
@@ -71,17 +71,15 @@ Once signed in, the connector runs at once and then on its schedule.
 
 ## What is kept
 
-- `.connectors.sqlite` in the folder of each user's library (`users/<name>/`): the connectors
-  of that library with their usernames and passwords, what each saved to sign in with, its last
-  runs, and the name of each removed connector. It is not library data
-  and not in the journal. Losing it means adding the connectors again and entering a code for
-  each site, nothing else. Treat it as a secret. A file from before connectors were kept in
-  it is brought up to date when the server starts; the saved sign-ins it held go, since
-  nothing describes their connectors any more.
-- `.index.sqlite`: which remote documents were handled (`connector_items`) and where the
-  files waiting in the inbox came from (`connector_files`). `violet reindex` does not rebuild
-  them; without them every document the site still lists is fetched again, and the copies are
-  flagged as duplicates.
+All of it in the [store](store.md), per library:
+
+- The connectors with their usernames and passwords, what each saved to sign in with, its last
+  runs, and the name of each removed connector. It is not library data and not in the journal.
+  Losing it means adding the connectors again and entering a code for each site, nothing else.
+  Treat it as a secret.
+- Which remote documents were handled (`connector_items`) and where the files waiting in the
+  inbox came from (`connector_files`). Without them every document the site still lists is
+  fetched again, and the copies are flagged as duplicates.
 
 A remote document is fetched once per connector and remote id. One that failed is tried again
 on every run; an empty one, or one over 100 MB, is skipped. Fetch again in the settings (or

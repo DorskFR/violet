@@ -298,6 +298,7 @@ pub(crate) fn header_value(value: &str) -> HeaderValue {
 
 pub(crate) async fn ready(State(server): ServerState) -> Result<&'static str> {
 	crate::server::blocking(&server, |server| {
+		server.store().ping()?;
 		for app in server.tenants() {
 			app.index().ping()?;
 		}

@@ -997,7 +997,7 @@ fn deliver(app: &App, user: &User, pdf: &[u8]) -> Result<PathBuf> {
 		std::io::Write::write_all(&mut file, pdf)?;
 		file.sync_all()?;
 		if let Some(uploader) = &user.name {
-			app.index().set_uploader(&hash::sha256(pdf), uploader)?;
+			app.state.set_uploader(&hash::sha256(pdf), uploader)?;
 		}
 		Ok(app
 			.library

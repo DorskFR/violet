@@ -15,8 +15,16 @@ jobs:
       - run: rustup show
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --locked
+      - run: cargo clippy --keep-going --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked --no-fail-fast
+      - name: the same tests on Postgres
+        env:
+          VIOLET_TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:5432/postgres
+        run: |
+          docker run -d --name pg -p 5432:5432 -e POSTGRES_PASSWORD=test postgres:18-alpine -c max_connections=1000 -c fsync=off
+          for _ in $(seq 60); do docker exec pg pg_isready -h 127.0.0.1 -q && break; sleep 1; done
+          cargo test -p violet-core -p violet --locked --no-fail-fast
+          docker exec pg psql -U postgres -Atc "SELECT 'schemas used: ' || count(*), 1 / least(count(*), 1) FROM pg_namespace WHERE nspname LIKE 't%'"
 
   web:
     runs-on: ubuntu-latest

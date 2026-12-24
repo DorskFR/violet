@@ -152,7 +152,7 @@ pub(crate) fn live_sessions(server: &Server, user: &User) -> Result<Vec<Session>
 	let now = server.auth.now().unix_timestamp();
 	Ok(server
 		.auth
-		.sessions()?
+		.sessions()
 		.list(name)?
 		.into_iter()
 		.filter(|session| login::session_alive(session, now) && account.holds(&session.credential))

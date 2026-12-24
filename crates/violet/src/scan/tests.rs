@@ -569,7 +569,7 @@ async fn a_session_collects_pages_and_finishes_into_one_pdf_in_the_inbox() {
 		.collect();
 	assert!(hidden.is_empty());
 	assert_eq!(
-		app.index()
+		app.state
 			.uploader(&violet_core::hash::sha256(&pdf))
 			.unwrap()
 			.as_deref(),
@@ -617,8 +617,8 @@ async fn a_scan_is_finished_into_the_inbox_of_the_user_who_scanned_only() {
 			.is_none()
 	);
 	let sha = violet_core::hash::sha256(&pdf);
-	assert_eq!(sams.index().uploader(&sha).unwrap().as_deref(), Some("sam"));
-	assert_eq!(alexs.index().uploader(&sha).unwrap(), None);
+	assert_eq!(sams.state.uploader(&sha).unwrap().as_deref(), Some("sam"));
+	assert_eq!(alexs.state.uploader(&sha).unwrap(), None);
 }
 
 #[tokio::test]

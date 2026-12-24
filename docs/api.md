@@ -219,7 +219,7 @@ runs the mailbox, which takes the mail again if its folder search still matches 
 no `POST /api/mail/:account/sync` any more: `POST /api/connectors/:name/run` runs a mailbox,
 and its state (`running`, `last_run`, `last_error`, `last_report`, `counts`) is on its
 `Connector`. The mail records are not rebuilt from the sidecars by `violet reindex`: like the
-job queue they live only in `.index.sqlite`.
+job queue they live only in the [store](store.md).
 
 Connectors ([docs/connectors.md](connectors.md)) are added, edited and removed here. Every
 connector endpoint needs the `write` scope (403 for a read-only token). A connector is in the

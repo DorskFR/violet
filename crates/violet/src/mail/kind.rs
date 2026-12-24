@@ -1,7 +1,7 @@
 //! Mailboxes as connectors: the kind `imap`, whose options say where the mailbox is and what
 //! to take from it, and whose run is one sync of that mailbox.
 
-use violet_core::{Index, MailStatus};
+use violet_core::{LibraryState, MailStatus};
 
 use super::{Mailbox, Options, Reach};
 use crate::Result;
@@ -201,9 +201,9 @@ impl Runner for Imap {
 		})
 	}
 
-	fn counts(&self, index: &Index, name: &str) -> Result<Counts> {
+	fn counts(&self, state: &LibraryState, name: &str) -> Result<Counts> {
 		let mut counts = Counts::default();
-		for (status, count) in index.mail_counts(name)? {
+		for (status, count) in state.mail_counts(name)? {
 			match status {
 				MailStatus::Ingested => counts.ingested = count,
 				MailStatus::Skipped => counts.skipped = count,
@@ -213,11 +213,11 @@ impl Runner for Imap {
 		Ok(counts)
 	}
 
-	fn kept(&self, index: &Index, name: &str) -> Result<bool> {
-		Ok(index.mail_known(name)?)
+	fn kept(&self, state: &LibraryState, name: &str) -> Result<bool> {
+		Ok(state.mail_known(name)?)
 	}
 
-	fn forget(&self, index: &mut Index, name: &str) -> Result<()> {
-		Ok(index.mail_forget_all(name)?)
+	fn forget(&self, state: &LibraryState, name: &str) -> Result<()> {
+		Ok(state.mail_forget_all(name)?)
 	}
 }

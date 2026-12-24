@@ -25,16 +25,14 @@ This project follows kihon (`~/Documents/kihon`, from `github.com/DorskFR/kihon`
 
 ## Rules
 
-- Files and sidecars are the source of truth. Anything in `.index.sqlite` except jobs, the mail
-  tables (`mail_processed`: which mails were fetched; `mail_files`: provenance of files waiting
-  in the inbox) and the connector tables (`connector_items`: which remote documents were
-  fetched; `connector_files`: provenance of files waiting in the inbox) must be rebuildable with
-  `violet reindex`.
-- `.sessions.sqlite` (at the root) holds login sessions only, outside the journal; losing it signs everyone out
-  and nothing else.
-- `.connectors.sqlite` holds the connectors users added, mailboxes included, with their usernames and passwords, what
-  they saved to sign in with (all secret) and their last runs, outside the journal; losing it
-  means adding the connectors again and nothing else.
+- Files and sidecars are the source of truth. Everything in `.index.sqlite` must be
+  rebuildable with `violet reindex`.
+- What a reindex cannot rebuild is in the store (`violet-core/src/store.rs`), outside the journal: login sessions,
+  connectors with their passwords and saved sign-ins (all secret), the job queue, which mails and remote documents
+  were fetched and where the files waiting in the inbox came from. Postgres when `DATABASE_URL` is set, else
+  `.state.sqlite` at the root. One SQL text serves both. Rows of a library carry its name, every query of a
+  `LibraryState` filters by it, and a test shows one library never sees another's rows.
+- `VIOLET_TEST_DATABASE_URL=postgres://… make test` runs the tests on Postgres, a schema per test folder; CI does both.
 - `.scanners.json` holds the SANE daemons an admin lets violet scan from, outside the journal;
   only admins read or change it, and the server opens connections to those hosts only, never
   to a host a request names. Scan sessions live in memory and are bounded (pages, bytes, idle

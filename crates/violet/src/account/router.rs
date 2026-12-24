@@ -189,7 +189,7 @@ async fn open(
 	let label = label(headers);
 	blocking(server, move |server| {
 		let (token, session) = login::open_session(
-			server.auth.sessions()?,
+			server.auth.sessions(),
 			server.auth.now().unix_timestamp(),
 			&user,
 			credential,
@@ -469,7 +469,7 @@ async fn logout(
 	if let Some(token) = session_cookie(&headers) {
 		let hash = violet_core::hash::sha256(token.as_bytes());
 		blocking(&server, move |server| {
-			server.auth.sessions()?.delete(&hash)?;
+			server.auth.sessions().delete(&hash)?;
 			Ok(())
 		})
 		.await?;
@@ -522,7 +522,7 @@ async fn change_password(
 		let Some(session) = &user.session else {
 			return Ok((entry, None));
 		};
-		let sessions = server.auth.sessions()?;
+		let sessions = server.auth.sessions();
 		sessions.delete(&session.hash)?;
 		let csrf = Some(session.csrf.clone());
 		let signed_in = (!proved).then_some(session.signed_in);
@@ -697,7 +697,7 @@ async fn remove_passkey(
 	let opened = passkey_credential(&removed.passkey);
 	let owner = account.name;
 	blocking(&server, move |server| {
-		let sessions = server.auth.sessions()?;
+		let sessions = server.auth.sessions();
 		for session in sessions.list(&owner)? {
 			if session.credential == opened {
 				sessions.delete(&session.hash)?;
@@ -750,7 +750,7 @@ async fn end_session(
 		let Some(session) = found else {
 			return Err(Error::NotFound(format!("session {id}")));
 		};
-		server.auth.sessions()?.delete(&session.hash)?;
+		server.auth.sessions().delete(&session.hash)?;
 		Ok(session.hash)
 	})
 	.await?;

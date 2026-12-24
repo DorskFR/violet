@@ -163,12 +163,7 @@ fn sam() -> User {
 }
 
 fn open(harness: &Harness, kinds: Kinds) -> Arc<Connectors> {
-	Connectors::open(
-		kinds,
-		&harness.app.library.connectors_path(),
-		harness.app.clock(),
-	)
-	.unwrap()
+	Connectors::open(kinds, harness.app.state.connectors(), harness.app.clock()).unwrap()
 }
 
 /// The connectors of the library, with sam's `pay` added unless it is kept already.
@@ -184,7 +179,7 @@ async fn setup(harness: &Harness, site: &Arc<Site>, schedule: &str) -> Arc<Conne
 }
 
 fn store(harness: &Harness) -> ConnectorStore {
-	ConnectorStore::open(&harness.app.library.connectors_path()).unwrap()
+	harness.app.state.connectors()
 }
 
 fn trust(harness: &Harness) {
@@ -286,7 +281,7 @@ async fn a_code_login_from_the_settings_lets_runs_file_documents_once_with_their
 	assert_eq!(
 		harness
 			.app
-			.index()
+			.state
 			.uploader(&hash::sha256(&october))
 			.unwrap()
 			.as_deref(),
@@ -815,7 +810,7 @@ async fn connectors_are_added_edited_and_removed_from_the_api() {
 	assert_eq!(
 		harness
 			.app
-			.index()
+			.state
 			.uploader(&hash::sha256(&text_pdf(&["Payslip October"])))
 			.unwrap(),
 		None
@@ -1009,12 +1004,9 @@ fn connectors_of(api: &Api, site: &Arc<Site>, users: &[&str]) -> Vec<Arc<Connect
 		.iter()
 		.map(|user| {
 			let library = api.library(user);
-			let connectors = Connectors::open(
-				site.kinds(),
-				&library.library.connectors_path(),
-				library.clock(),
-			)
-			.unwrap();
+			let connectors =
+				Connectors::open(site.kinds(), library.state.connectors(), library.clock())
+					.unwrap();
 			assert!(library.set_connectors(connectors.clone()).is_ok());
 			connectors
 		})
@@ -1101,12 +1093,7 @@ async fn each_user_sees_and_manages_only_the_connectors_of_their_library() {
 		}
 	}
 	assert_eq!(site.codes_sent(), 0);
-	let stored = |user: &str| {
-		ConnectorStore::open(&api.library(user).library.connectors_path())
-			.unwrap()
-			.definitions()
-			.unwrap()
-	};
+	let stored = |user: &str| api.library(user).state.connectors().definitions().unwrap();
 	assert_eq!(stored("sam").len(), 1);
 	assert_eq!(stored("sam")[0].schedule, "every 6h");
 	assert_eq!(stored("alex").len(), 1);
@@ -1122,7 +1109,7 @@ async fn each_user_sees_and_manages_only_the_connectors_of_their_library() {
 	connectors::run(&api.library("alex"), &for_alex, "bank")
 		.await
 		.unwrap();
-	let uploader = |app: &violet::App| app.index().uploader(&hash::sha256(&payslip)).unwrap();
+	let uploader = |app: &violet::App| app.state.uploader(&hash::sha256(&payslip)).unwrap();
 	assert_eq!(uploader(&api.library("alex")).as_deref(), Some("alex"));
 	assert_eq!(uploader(&api.library("sam")), None);
 	assert_eq!(
@@ -1135,7 +1122,7 @@ async fn each_user_sees_and_manages_only_the_connectors_of_their_library() {
 	assert_eq!(names(kim).await.1, 0);
 	let item = api
 		.library("alex")
-		.index()
+		.state
 		.connector_items(Some("bank"), 1)
 		.unwrap()[0]
 		.id;
@@ -1206,7 +1193,7 @@ async fn a_removed_connector_added_again_picks_up_where_it_stopped_in_its_librar
 	let waiting = |user: &str| {
 		let sha = hash::sha256(&text_pdf(&["Payslip October"]));
 		api.library(user)
-			.index()
+			.state
 			.connector_hint(&sha)
 			.unwrap()
 			.is_some()

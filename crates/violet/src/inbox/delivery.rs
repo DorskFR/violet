@@ -185,28 +185,28 @@ mod tests {
 		];
 		for (deliver, names) in deliveries {
 			let (_dir, app) = open();
-			std::thread::scope(|scope| {
-				let index = app.index();
-				let delivering = scope.spawn(|| deliver(&app));
-				std::thread::sleep(Duration::from_millis(300));
+			let recorded = |name: &str| {
+				let sha256 = hash::sha256(name.as_bytes());
+				assert_eq!(app.state.uploader(&sha256).unwrap().as_deref(), Some("sam"));
 				assert!(
-					inbox(&app).iter().all(|name| name.starts_with('.')),
-					"{:?}",
-					inbox(&app)
+					app.state.mail_hint(&sha256).unwrap().is_some()
+						|| app.state.connector_hint(&sha256).unwrap().is_some()
 				);
-				drop(index);
+			};
+			std::thread::scope(|scope| {
+				let delivering = scope.spawn(|| deliver(&app));
+				let give_up = std::time::Instant::now() + Duration::from_secs(20);
+				let shown = loop {
+					let shown = inbox(&app).into_iter().find(|name| !name.starts_with('.'));
+					if shown.is_some() || std::time::Instant::now() > give_up {
+						break shown;
+					}
+				};
+				recorded(&shown.unwrap());
 				delivering.join().unwrap();
 			});
 			assert_eq!(inbox(&app), names);
-			for name in names {
-				let sha256 = hash::sha256(name.as_bytes());
-				let index = app.index();
-				assert_eq!(index.uploader(&sha256).unwrap().as_deref(), Some("sam"));
-				assert!(
-					index.mail_hint(&sha256).unwrap().is_some()
-						|| index.connector_hint(&sha256).unwrap().is_some()
-				);
-			}
+			names.iter().for_each(|name| recorded(name));
 		}
 	}
 
@@ -219,10 +219,9 @@ mod tests {
 		assert!(inbox(&app).is_empty(), "{:?}", inbox(&app));
 		for name in ["a.pdf", &too_long, "b.pdf"] {
 			let sha256 = hash::sha256(name.as_bytes());
-			let index = app.index();
-			assert_eq!(index.uploader(&sha256).unwrap(), None);
-			assert!(index.mail_hint(&sha256).unwrap().is_none());
-			assert!(index.connector_hint(&sha256).unwrap().is_none());
+			assert_eq!(app.state.uploader(&sha256).unwrap(), None);
+			assert!(app.state.mail_hint(&sha256).unwrap().is_none());
+			assert!(app.state.connector_hint(&sha256).unwrap().is_none());
 		}
 	}
 }

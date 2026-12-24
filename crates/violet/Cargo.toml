@@ -40,6 +40,7 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 [dev-dependencies]
 http-body-util = "0.1"
 lopdf = "0.47"
+rusqlite = { version = "0.43", features = ["bundled"] }
 p256 = { version = "0.14", default-features = false, features = ["ecdsa"] }
 tempfile.workspace = true
 tower = { version = "0.5", features = ["util"] }

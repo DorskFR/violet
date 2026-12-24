@@ -6,7 +6,7 @@ use std::path::Path;
 
 use serde::Serialize;
 use time::{Duration, OffsetDateTime};
-use violet_core::{ConnectorStore, Entry, hash};
+use violet_core::{Entry, hash};
 
 use super::types::UserView;
 use crate::auth::{
@@ -37,7 +37,7 @@ pub fn list(auth: &crate::auth::Auth) -> Result<Option<Vec<UserView>>> {
 
 /// Whether the library in `dir` holds anything of its user: an inbox file, a document, a
 /// change or a connector.
-fn in_use(dir: &Path) -> Result<bool> {
+fn in_use(app: &App, name: &str, dir: &Path) -> Result<bool> {
 	for folder in ["inbox", "library", ".originals"] {
 		match std::fs::read_dir(dir.join(folder)) {
 			Ok(mut entries) => {
@@ -52,8 +52,11 @@ fn in_use(dir: &Path) -> Result<bool> {
 	if dir.join(".journal.jsonl").exists() {
 		return Ok(true);
 	}
-	let connectors = dir.join(".connectors.sqlite");
-	Ok(connectors.is_file() && !ConnectorStore::open(&connectors)?.definitions()?.is_empty())
+	Ok(!app
+		.state_of(name, dir)?
+		.connectors()
+		.definitions()?
+		.is_empty())
 }
 
 /// The names, in lower case, without an account whose library is still there. That of `app`
@@ -61,7 +64,15 @@ fn in_use(dir: &Path) -> Result<bool> {
 pub fn left_libraries(app: &App) -> Result<Vec<String>> {
 	let root = app.auth.root().join(USERS_DIR);
 	let users = app.auth.users()?;
-	let mut left = Vec::new();
+	let free = |name: &str| {
+		let known = users
+			.as_deref()
+			.is_some_and(|users| users.get(name).is_some());
+		!known && app.user.as_deref() != Some(name)
+	};
+	// Also those whose folder somebody deleted: their connectors and passwords are still there.
+	let mut left: Vec<String> = app.stored_libraries()?;
+	left.retain(|name| !name.is_empty() && free(name));
 	let entries = match std::fs::read_dir(&root) {
 		Ok(entries) => entries,
 		Err(error) if error.kind() == ErrorKind::NotFound => return Ok(left),
@@ -70,10 +81,7 @@ pub fn left_libraries(app: &App) -> Result<Vec<String>> {
 	for entry in entries {
 		let entry = entry?;
 		let name = entry.file_name().to_string_lossy().into_owned();
-		let known = users
-			.as_deref()
-			.is_some_and(|users| users.get(&name).is_some());
-		if !known && app.user.as_deref() != Some(&name) && in_use(&entry.path())? {
+		if !left.contains(&name) && free(&name) && in_use(app, &name, &entry.path())? {
 			left.push(name);
 		}
 	}

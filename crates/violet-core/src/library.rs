@@ -6,6 +6,10 @@ use std::time::{Duration, Instant};
 
 use uuid::Uuid;
 
+pub const INDEX_FILE: &str = ".index.sqlite";
+/// Where an earlier violet kept the connectors.
+pub const CONNECTORS_FILE: &str = ".connectors.sqlite";
+
 /// The root of a server and the library of each user in it:
 ///
 /// ```text
@@ -100,10 +104,10 @@ impl Library {
 		self.root.join(".journal.jsonl")
 	}
 	pub fn index_path(&self) -> PathBuf {
-		self.root.join(".index.sqlite")
+		self.root.join(INDEX_FILE)
 	}
 	pub fn connectors_path(&self) -> PathBuf {
-		self.root.join(".connectors.sqlite")
+		self.root.join(CONNECTORS_FILE)
 	}
 	/// Takes the exclusive lock that every process changing the library holds while it runs;
 	/// it is released when the returned file is closed.

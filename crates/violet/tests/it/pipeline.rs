@@ -5,7 +5,7 @@ use violet::app::ModelStatus;
 use violet::pipeline::{self, Outcome};
 use violet::watcher::{self, Scanner, Settings};
 use violet::{Models, activity, documents, status};
-use violet_core::{Action, JobQueue, Query, TextSource, hash};
+use violet_core::{Action, Query, TextSource, hash};
 
 use crate::common::{
 	Fake, Harness, analysis, is_ocr, kind, segment, splitting_fake, text_pdf, three_pages,
@@ -337,8 +337,7 @@ async fn a_job_claimed_by_a_dead_process_completes_once() {
 	harness.drop_file("three.pdf", &three_pages());
 	assert_eq!(queue_inbox(&harness), 1);
 	{
-		let index = harness.app.index();
-		let claimed = JobQueue::new(index.connection()).unwrap().claim().unwrap();
+		let claimed = harness.app.state.jobs().claim().unwrap();
 		assert!(claimed.is_some());
 	}
 	assert!(watcher::drain(&harness.app).await.unwrap().is_empty());

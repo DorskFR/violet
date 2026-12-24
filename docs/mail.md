@@ -5,7 +5,7 @@ violet can take documents from IMAP folders. A mailbox is a connector of the kin
 like in Settings, Connectors, each with its own schedule, in their own library: everyone,
 admins included, sees and manages only their own. The connector gives the mailbox its name, the
 username and the password
-it signs in with (kept in `.connectors.sqlite`, never shown again), its schedule (the form
+it signs in with (kept in the [store](store.md), never shown again), its schedule (the form
 starts from `every 10m`), and the area and tags of the documents it brings. It signs in at
 each run and never needs Connect or a code. A mailbox that fails (wrong password, server down)
 is retried with a growing delay like any connector and does not hold up the others.
@@ -92,8 +92,8 @@ listed by `GET /api/mail` and on the status page, not among the connector's `ite
 sees those of the mailboxes of their own library only.
 
 Undoing the ingest of a mail's document does not fetch the mail again. The record of handled
-mails is kept in `.index.sqlite` and is not rebuilt by `violet reindex` (like the job
-queue); deleting the index makes the next run take recent mails again, which the pipeline
+mails is kept in the [store](store.md) and is not rebuilt by `violet reindex` (like the job
+queue); losing it makes the next run take recent mails again, which the pipeline
 then sees as duplicates. `POST /api/mail/processed/:id/reprocess` forgets one record and runs
 its mailbox, which takes the mail again if the folder search still matches it: that is the
 case for skipped and failed mails (they are never marked) but not for a mail the action
