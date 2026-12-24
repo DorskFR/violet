@@ -76,7 +76,7 @@
 			if (id !== request) return;
 			hits = offset === 0 ? result.hits : [...hits, ...result.hits];
 			total = result.total;
-			partial = result.partial ?? false;
+			partial = result.partial;
 			understood = result.understood;
 			phase = 'idle';
 		} catch (e) {

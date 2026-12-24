@@ -42,6 +42,7 @@ const PASSKEY_PREFIX: &str = "passkey:";
 /// How far sign-in is turned on; see docs/design/multi-user.md.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub enum LoginMode {
 	#[default]
 	Off,
@@ -65,6 +66,7 @@ impl FromStr for LoginMode {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub enum Role {
 	Member,
 	Admin,
@@ -73,6 +75,7 @@ pub enum Role {
 /// What a request may do: read, change documents, or administer users and settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub enum Scope {
 	Read,
 	Write,
@@ -416,6 +419,7 @@ impl Network {
 /// How a request's user was found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub enum Via {
 	/// Nobody signed in, and the login mode lets that run as the one implicit admin.
 	Implicit,

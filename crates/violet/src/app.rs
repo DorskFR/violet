@@ -36,6 +36,7 @@ pub struct Reindexed {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ModelStatus {
 	pub vision: bool,
 	pub text: bool,

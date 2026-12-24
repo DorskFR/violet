@@ -53,14 +53,17 @@ pub enum Step {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Entry {
 	pub id: Uuid,
 	#[serde(with = "time::serde::rfc3339")]
+	#[cfg_attr(feature = "ts", ts(type = "string"))]
 	pub at: OffsetDateTime,
 	/// "agent", "user" (the default user) or "user:<name>".
 	pub actor: String,
 	/// The user an agent entry worked for.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
+	#[cfg_attr(feature = "ts", ts(optional))]
 	pub on_behalf_of: Option<String>,
 	pub action: Action,
 	/// One line for the activity feed.
@@ -71,6 +74,7 @@ pub struct Entry {
 /// `library/`; `original` is a name in `.originals/`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum Action {
 	/// An inbox file became one or more documents.
 	Ingest {

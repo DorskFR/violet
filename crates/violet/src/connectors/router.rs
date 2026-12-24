@@ -116,7 +116,8 @@ async fn connector_login(
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct CodeBody {
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub(crate) struct CodeBody {
 	code: String,
 }
 

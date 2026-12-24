@@ -127,6 +127,7 @@ fn configured(app: &App, given: &str) -> Result<Host> {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Scanner {
 	pub host: String,
 	pub device: String,
@@ -137,12 +138,14 @@ pub struct Scanner {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ScannerFailure"))]
 pub struct HostFailure {
 	pub host: String,
 	pub error: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Discovery {
 	pub scanners: Vec<Scanner>,
 	pub failed: Vec<HostFailure>,
@@ -209,6 +212,7 @@ pub async fn discover_on(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ScanMode"))]
 pub enum Mode {
 	Color,
 	Gray,
@@ -305,10 +309,13 @@ fn nearest(offered: &[u32], wanted: u32) -> Option<u32> {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ScanCapabilities"))]
 pub struct Capabilities {
 	pub resolutions: Vec<u32>,
+	/// None when the device lists no resolution.
 	pub resolution: Option<u32>,
 	pub modes: Vec<Mode>,
+	/// Empty when the device has a single one.
 	pub sources: Vec<String>,
 }
 
@@ -382,14 +389,20 @@ pub async fn capabilities(app: &App, host: &str, device: &str) -> Result<Capabil
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Settings {
+	#[cfg_attr(test, ts(optional))]
 	pub resolution: Option<u32>,
+	#[cfg_attr(test, ts(optional))]
 	pub mode: Option<Mode>,
+	#[cfg_attr(test, ts(optional))]
 	pub source: Option<String>,
 }
 
+/// Settings left out stay as the device has them.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ScanRequest {
 	pub host: String,
 	pub device: String,
@@ -680,6 +693,7 @@ impl Session {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ScanPage"))]
 pub struct PageView {
 	pub number: usize,
 	pub width: u32,
@@ -688,6 +702,7 @@ pub struct PageView {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ScanSession"))]
 pub struct SessionView {
 	pub id: Uuid,
 	pub pages: Vec<PageView>,
@@ -962,6 +977,7 @@ pub async fn scan_page_with(
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ScanFinished"))]
 pub struct Finished {
 	pub file: PathBuf,
 	pub pages: usize,

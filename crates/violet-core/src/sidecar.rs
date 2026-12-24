@@ -7,6 +7,7 @@ pub const SIDECAR_VERSION: u32 = 1;
 /// Metadata stored next to each document as `<stem>.json`. Unknown fields are kept so a newer
 /// sidecar survives an older binary.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Sidecar {
 	pub version: u32,
 	pub id: Uuid,
@@ -33,17 +34,21 @@ pub struct Sidecar {
 	/// 0..1 from the analysis; 1.0 when set by hand.
 	pub confidence: f32,
 	#[serde(with = "time::serde::rfc3339")]
+	#[cfg_attr(feature = "ts", ts(type = "string"))]
 	pub created_at: OffsetDateTime,
 	#[serde(with = "time::serde::rfc3339")]
+	#[cfg_attr(feature = "ts", ts(type = "string"))]
 	pub updated_at: OffsetDateTime,
 	/// Documents a user said this one is not a copy of.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub not_duplicates: Vec<Uuid>,
 	#[serde(flatten)]
+	#[cfg_attr(feature = "ts", ts(skip))]
 	pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Fact {
 	/// e.g. "total", "tax", "net_pay", "due_date", "account".
 	pub key: String,
@@ -58,6 +63,7 @@ pub struct Fact {
 /// How much of `date` is printed on the document.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum DatePrecision {
 	#[default]
 	Day,
@@ -72,6 +78,7 @@ impl DatePrecision {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct PageText {
 	/// 1-based.
 	pub number: u32,
@@ -81,6 +88,7 @@ pub struct PageText {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum TextSource {
 	/// The PDF's own text layer.
 	Layer,
@@ -91,6 +99,7 @@ pub enum TextSource {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Source {
 	pub sha256: String,
 	pub original_name: String,
@@ -98,27 +107,33 @@ pub struct Source {
 	pub pages: Vec<u32>,
 	/// Set when the file came from a mail.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
+	#[cfg_attr(feature = "ts", ts(optional))]
 	pub mail: Option<MailSource>,
 	/// Set when a connector fetched the file.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
+	#[cfg_attr(feature = "ts", ts(optional))]
 	pub connector: Option<ConnectorSource>,
 }
 
 /// The remote document a connector fetched a file as.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ConnectorSource {
 	pub name: String,
 	pub kind: String,
 	pub remote_id: String,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
+	#[cfg_attr(feature = "ts", ts(optional))]
 	pub title: Option<String>,
 	/// As the site gives it, `YYYY-MM-DD` when it can.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
+	#[cfg_attr(feature = "ts", ts(optional))]
 	pub date: Option<String>,
 }
 
 /// The mail a file was taken from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct MailSource {
 	pub account: String,
 	pub folder: String,

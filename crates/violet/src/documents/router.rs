@@ -91,7 +91,8 @@ fn search_query(pairs: Vec<(String, String)>) -> Result<IndexQuery> {
 }
 
 #[derive(serde::Serialize)]
-struct SearchAnswer {
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "SearchResult"))]
+pub(crate) struct SearchAnswer {
 	#[serde(flatten)]
 	result: violet_core::SearchResult,
 	understood: violet_model::Understood,
@@ -307,7 +308,8 @@ async fn replace(
 }
 
 #[derive(Deserialize)]
-struct SplitBody {
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub(crate) struct SplitBody {
 	groups: Vec<Vec<u32>>,
 }
 
@@ -327,7 +329,8 @@ async fn split(
 }
 
 #[derive(Deserialize)]
-struct RotateBody {
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub(crate) struct RotateBody {
 	pages: Vec<u32>,
 	degrees: i32,
 }
@@ -348,7 +351,8 @@ async fn rotate(
 }
 
 #[derive(Deserialize)]
-struct PagesBody {
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub(crate) struct PagesBody {
 	pages: Vec<u32>,
 }
 
@@ -378,7 +382,8 @@ async fn delete(
 }
 
 #[derive(serde::Serialize)]
-struct DuplicatesAnswer {
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "Duplicates"))]
+pub(crate) struct DuplicatesAnswer {
 	pairs: Vec<[documents::DuplicateView; 2]>,
 }
 
@@ -388,7 +393,8 @@ async fn duplicates(Extension(app): Tenant) -> Result<Json<DuplicatesAnswer>> {
 }
 
 #[derive(Deserialize)]
-struct NotDuplicateBody {
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub(crate) struct NotDuplicateBody {
 	of: String,
 }
 
@@ -409,7 +415,8 @@ async fn not_duplicate(
 }
 
 #[derive(Deserialize)]
-struct MergeBody {
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub(crate) struct MergeBody {
 	ids: Vec<String>,
 }
 

@@ -2,7 +2,13 @@
 	"$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
 	"vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
 	"files": {
-		"includes": ["src/**/*.ts", "mock/**/*.ts", "scripts/**/*.mjs", "vite.config.ts"]
+		"includes": [
+			"src/**/*.ts",
+			"mock/**/*.ts",
+			"scripts/**/*.mjs",
+			"vite.config.ts",
+			"!src/lib/api-types.ts"
+		]
 	},
 	"formatter": { "enabled": true, "indentStyle": "tab", "lineWidth": 100 },
 	"linter": { "enabled": true, "rules": { "preset": "recommended" } },

@@ -5,404 +5,63 @@ import type {
 	SignInChallenge,
 } from '@dorsk/kagi';
 import { m } from '#lib/paraglide/messages.js';
+import type {
+	ActivityItem,
+	AddFinish,
+	AuthState,
+	CodeBody,
+	Connector,
+	ConnectorInput,
+	ConnectorItem,
+	ConnectorKind,
+	ConnectorLogin,
+	ConnectorsStatus,
+	Credentials,
+	Discovery,
+	Document,
+	Duplicates,
+	Entry,
+	Facets,
+	Finish,
+	Invited,
+	InviteToken,
+	MailStatus,
+	MaybeNamed,
+	Me,
+	MergeBody,
+	Named,
+	NewPassword,
+	NewToken,
+	NewUser,
+	NotDuplicateBody,
+	PagesBody,
+	Passkey,
+	PasswordChange,
+	ProcessedMail,
+	RotateBody,
+	ScanCapabilities,
+	ScanFinished,
+	ScannerHosts,
+	ScanRequest,
+	ScanSession,
+	SearchResult,
+	Session,
+	SetUp,
+	SetUpFinish,
+	Sidecar,
+	SplitBody,
+	SplitResult,
+	Status,
+	UserPatch,
+	Users,
+} from './api-types';
 
-export type TextSource = 'layer' | 'ocr' | 'extracted' | 'none';
+export type * from './api-types';
 
-export type Fact = {
-	key: string;
-	value: string;
-	/** Minor units of `currency`; JPY has none, so 1200 JPY is 1200. */
-	amount_minor: number | null;
-	currency: string | null;
-};
-
-export type PageText = { number: number; text: string; source: TextSource };
-
-export type MailSource = {
-	account: string;
-	folder: string;
-	uidvalidity: number;
-	uid: number;
-	message_id: string | null;
-	from: string | null;
-	subject: string | null;
-	date: string | null;
-};
-
-export type ConnectorSource = {
-	name: string;
-	kind: string;
-	remote_id: string;
-	title?: string;
-	date?: string;
-};
-
-export type Source = {
-	sha256: string;
-	original_name: string;
-	pages: number[];
-	mail?: MailSource;
-	connector?: ConnectorSource;
-};
-
-export type Sidecar = {
-	version: number;
-	id: string;
-	title: string;
-	area: string;
-	doc_type: string;
-	issuer: string | null;
-	/** `YYYY-MM-DD`. */
-	date: string | null;
-	language: string | null;
-	summary: string | null;
-	tags: string[];
-	facts: Fact[];
-	pages: PageText[];
-	sources: Source[];
-	sha256: string;
-	confidence: number;
-	created_at: string;
-	updated_at: string;
-	/** Documents a user said this one is not a copy of. */
-	not_duplicates?: string[];
-	[extra: string]: unknown;
-};
-
-export type Hit = {
-	id: string;
-	path: string;
-	title: string;
-	area: string;
-	doc_type: string;
-	issuer: string | null;
-	date: string | null;
-	tags: string[];
-	amount_minor: number | null;
-	currency: string | null;
-	pages: number;
-	/** HTML holding only `<mark>` tags. Render through `parseSnippet`, never as raw HTML. */
-	snippet: string | null;
-};
-
-export type UnderstoodTerm = { text: string; kind: 'date' | 'amount' | 'latest' };
-
-/** The filters the server read from `q`; `terms` are the parts of `q` it read them from. */
-export type Understood = {
-	from?: string;
-	to?: string;
-	month?: number;
-	min?: number;
-	max?: number;
-	currency?: string;
-	latest?: boolean;
-	terms: UnderstoodTerm[];
-};
-
-/** `partial`: no document has every word, these have some. */
-export type SearchResult = {
-	total: number;
-	hits: Hit[];
-	partial?: boolean;
-	understood?: Understood;
-};
-
-export type Facet = { value: string; count: number };
-
-export type Facets = {
-	areas: Facet[];
-	doc_types: Facet[];
-	issuers: Facet[];
-	tags: Facet[];
-	years: Facet[];
-	currencies: Facet[];
-};
-
+/** A document in a journal entry, with its path at the time. */
 export type DocRef = [id: string, path: string];
 
-export type Action =
-	| { kind: 'ingest'; original: string; original_name: string; documents: DocRef[] }
-	| { kind: 'duplicate'; original: string; original_name: string; of: string }
-	| { kind: 'split'; original: string; from: DocRef; into: DocRef[] }
-	| { kind: 'merge'; originals: [original: string, id: string, path: string][]; into: DocRef }
-	| { kind: 'edit_pages'; original: string; document: DocRef; detail: string }
-	| { kind: 'update'; document: string; from: string; to: string; before: Sidecar }
-	| { kind: 'delete'; original: string; document: DocRef; sidecar: Sidecar }
-	| {
-			kind: 'replace';
-			original: string;
-			document: string;
-			from: string;
-			to: string;
-			before: Sidecar;
-	  }
-	| { kind: 'not_duplicate'; documents: DocRef[]; before: Sidecar[] }
-	| { kind: 'settings'; file: string; original: string | null; sha256: string | null }
-	| { kind: 'undo'; entry: string };
-
-export type Entry = {
-	id: string;
-	at: string;
-	actor: 'agent' | 'user' | (string & {});
-	on_behalf_of?: string;
-	action: Action;
-	summary: string;
-};
-
-export type ActivityItem = { entry: Entry; undone: boolean; undoable: boolean };
-
-export type JobState = 'pending' | 'running' | 'done' | 'failed';
-
-export type Job = {
-	id: number;
-	kind: 'ingest';
-	key: string;
-	payload: { path?: string; [key: string]: unknown };
-	state: JobState;
-	attempts: number;
-	error: string | null;
-	updated_at: string;
-};
-
-export type Status = {
-	version: string;
-	inbox: number;
-	jobs: Record<JobState, number>;
-	failed: Job[];
-	model: { vision: boolean; text: boolean };
-};
-
-export type ProcessedMail = {
-	id: number;
-	account: string;
-	folder: string;
-	uidvalidity: number;
-	uid: number;
-	message_id: string | null;
-	sender: string | null;
-	subject: string | null;
-	received: string | null;
-	status: 'ingested' | 'skipped' | 'failed';
-	files: number;
-	detail: string | null;
-	error: string | null;
-	processed_at: string;
-};
-
-/** `account` of a `ProcessedMail` is the name of its mailbox, an `imap` connector. */
-export type MailStatus = { processed: ProcessedMail[] };
-
-export type ConnectorReport = {
-	listed: number;
-	ingested: number;
-	skipped: number;
-	failed: number;
-	errors: string[];
-};
-
-/** `needs_code`: a sign-in waits for the code the site sent. `needs_login`: runs wait for a sign-in. */
-export type ConnectorAuth = 'ready' | 'needs_code' | 'needs_login';
-
-export type ConnectorChoice = { value: string; label: string };
-
-/**
- * How the form asks for an option and how it is sent. `text`: a string, left out when empty.
- * `number`: a number, or left out. `boolean`: true or false. `choice`: one value. `choices`: any
- * of them, as an array of values. `date`: `YYYY-MM-DD`, or left out. `text_list`: an array of
- * strings. `group`: an array of objects with a key per field, at least `min` of them.
- */
-export type ConnectorOption = { name: string; label: string; help: string | null } & (
-	| { type: 'text'; default: string | null; required: boolean; placeholder: string | null }
-	| { type: 'number'; default: number | null; min: number | null; max: number | null }
-	| { type: 'boolean'; default: boolean }
-	| { type: 'choice'; choices: ConnectorChoice[]; default: string }
-	| { type: 'choices'; choices: ConnectorChoice[]; default: string[] }
-	| { type: 'date' }
-	| { type: 'text_list' }
-	| { type: 'group'; item: string; fields: ConnectorOption[]; min: number }
-);
-
-/**
- * `signs_in`: connected from the settings before it runs, perhaps with a code; false for a kind
- * that signs in by itself at each run. `schedule`: what the form starts from.
- */
-export type ConnectorKind = {
-	kind: string;
-	label: string;
-	signs_in: boolean;
-	schedule: string;
-	options: ConnectorOption[];
-};
-
-/**
- * `name` and `kind` are set once, when the connector is added. An edit that sends no password
- * keeps the one it has.
- */
-export type ConnectorInput = {
-	name?: string;
-	kind?: string;
-	username: string;
-	password: string | null;
-	schedule: string;
-	utc_offset: string;
-	area: string | null;
-	tags: string[];
-	options: Record<string, unknown>;
-};
-
-export type Connector = {
-	name: string;
-	kind: string;
-	username: string;
-	password_set: boolean;
-	schedule: string;
-	utc_offset: string;
-	area: string | null;
-	tags: string[];
-	options: Record<string, unknown>;
-	next_run: string | null;
-	running: boolean;
-	last_run: string | null;
-	last_success: string | null;
-	last_error: string | null;
-	last_report: ConnectorReport | null;
-	auth: ConnectorAuth;
-	prompt: string | null;
-	counts: { ingested: number; skipped: number; failed: number };
-};
-
-export type ConnectorItem = {
-	id: number;
-	connector: string;
-	remote_id: string;
-	sha256: string | null;
-	title: string | null;
-	date: string | null;
-	status: 'ingested' | 'skipped' | 'failed';
-	detail: string | null;
-	error: string | null;
-	fetched_at: string;
-};
-
-export type ConnectorsStatus = {
-	connectors: Connector[];
-	items: ConnectorItem[];
-};
-
-export type ConnectorLogin = { name: string; auth: ConnectorAuth; prompt: string | null };
-
-/** `duplicates`: the near-duplicates of the document that the viewer sees. */
-export type Document = { path: string; size: number; sidecar: Sidecar; duplicates: string[] };
-
-export type SourceSummary = {
-	original_name: string;
-	mail?: { account: string; subject: string | null; date: string | null };
-	connector?: { name: string; kind: string; title: string | null; date: string | null };
-};
-
-/** One side of a pair of possible duplicates; `size` is null when the file cannot be read. */
-export type DuplicateCopy = Hit & {
-	created_at: string;
-	size: number | null;
-	sha256: string;
-	sources: SourceSummary[];
-};
-
-export type DuplicatePair = [DuplicateCopy, DuplicateCopy];
-
-export type Role = 'member' | 'admin';
-
-export type Scope = 'read' | 'write' | 'admin';
-
-export type Via = 'implicit' | 'session' | 'token' | 'local';
-
-/**
- * `users: false`: no users file, every request runs as the implicit admin with `name: null`.
- * `csrf` is set only when the request was signed in by the session cookie.
- */
-export type Me = {
-	csrf: string | null;
-	name: string | null;
-	role: Role;
-	scope: Scope;
-	via: Via;
-	areas: string[];
-	users: boolean;
-	password: boolean;
-	passkeys: string[];
-};
-
-export type LoginMode = 'off' | 'optional' | 'required';
-
-/** `setup`: no account has a credential yet, so the first admin can be created. */
-export type AuthState = { mode: LoginMode; setup: boolean; user: Me | null };
-
-export type TokenInfo = { name: string; scope: Scope; expires: string | null };
-
-export type User = {
-	name: string;
-	role: Role;
-	password: boolean;
-	passkeys: string[];
-	tokens: TokenInfo[];
-	/** When the open invite link of the user stops working. */
-	invited_until: string | null;
-};
-
-export type Invited = { name: string; role: Role };
-
-/** `left_libraries`: names, in lower case, without an account whose library is still there. */
-export type Users = { configured: boolean; users: User[]; left_libraries: string[] };
-
-export type Passkey = { name: string; created: string };
-
-export type Session = {
-	id: string;
-	label: string;
-	created: string;
-	last_seen: string;
-	expires: string;
-	credential: 'password' | 'passkey';
-	current: boolean;
-};
-
-export type Scanner = { host: string; device: string; vendor: string; model: string; type: string };
-
-export type ScannerFailure = { host: string; error: string };
-
-export type Discovery = { scanners: Scanner[]; failed: ScannerFailure[] };
-
-export type ScanMode = 'color' | 'gray' | 'lineart';
-
-/** `sources` is empty when the device has a single one. */
-export type ScanCapabilities = {
-	resolutions: number[];
-	resolution: number;
-	modes: ScanMode[];
-	sources: string[];
-};
-
-export type ScanPage = { number: number; width: number; height: number; dpi: number };
-
-export type ScanSession = {
-	id: string;
-	pages: ScanPage[];
-	bytes: number;
-	scanning: boolean;
-	max_pages: number;
-	max_bytes: number;
-};
-
-/** What is left out stays as the device has it. */
-export type ScanRequest = {
-	host: string;
-	device: string;
-	resolution?: number;
-	mode?: ScanMode;
-	source?: string;
-};
-
-export type ScanFinished = { file: string; pages: number };
+export type DuplicatePair = Duplicates['pairs'][number];
 
 /** `entry` is the journal entry to undo the change with; `null` when nothing had to change. */
 export type Changed<T> = T & { entry: string | null };
@@ -565,17 +224,23 @@ export const api = {
 	document: (id: string) => request<Document>('GET', doc(id)),
 	update: (id: string, patch: DocumentPatch) => request<Changed<Document>>('PATCH', doc(id), patch),
 	split: (id: string, groups: number[][]) =>
-		request<Changed<{ documents: string[] }>>('POST', `${doc(id)}/split`, { groups }),
+		request<Changed<SplitResult>>('POST', `${doc(id)}/split`, { groups } satisfies SplitBody),
 	rotate: (id: string, pages: number[], degrees: 90 | 180 | 270) =>
-		request<Changed<Document>>('POST', `${doc(id)}/rotate`, { pages, degrees }),
+		request<Changed<Document>>('POST', `${doc(id)}/rotate`, {
+			pages,
+			degrees,
+		} satisfies RotateBody),
 	deletePages: (id: string, pages: number[]) =>
-		request<Changed<Document>>('POST', `${doc(id)}/delete-pages`, { pages }),
+		request<Changed<Document>>('POST', `${doc(id)}/delete-pages`, { pages } satisfies PagesBody),
 	reanalyze: (id: string) => request<Changed<Document>>('POST', `${doc(id)}/reanalyze`),
 	remove: (id: string) => request<{ entry: string }>('DELETE', doc(id)),
-	duplicates: () => request<{ pairs: DuplicatePair[] }>('GET', '/api/duplicates'),
+	duplicates: () => request<Duplicates>('GET', '/api/duplicates'),
 	notDuplicate: (id: string, of: string) =>
-		request<Changed<Document>>('POST', `${doc(id)}/not-duplicate`, { of }),
-	merge: (ids: string[]) => request<Changed<Document>>('POST', '/api/merge', { ids }),
+		request<Changed<Document>>('POST', `${doc(id)}/not-duplicate`, {
+			of,
+		} satisfies NotDuplicateBody),
+	merge: (ids: string[]) =>
+		request<Changed<Document>>('POST', '/api/merge', { ids } satisfies MergeBody),
 	upload: (files: File[]) => {
 		const form = new FormData();
 		for (const file of files) form.append('file', file, file.name);
@@ -607,7 +272,7 @@ export const api = {
 	submitConnectorCode: (name: string, code: string) =>
 		request<ConnectorLogin>('POST', `/api/connectors/${encodeURIComponent(name)}/login/code`, {
 			code,
-		}),
+		} satisfies CodeBody),
 	refetchConnectorItem: (id: number) =>
 		request<ConnectorItem>('POST', `/api/connectors/items/${id}/refetch`),
 	me: () => signedIn(request<Me>('GET', '/api/me')),
@@ -616,24 +281,48 @@ export const api = {
 		rememberCsrf(state.user);
 		return state;
 	},
-	invite: (token: string) => request<Invited>('POST', '/api/auth/invite', { token }),
+	invite: (token: string) =>
+		request<Invited>('POST', '/api/auth/invite', { token } satisfies InviteToken),
 	inviteStart: (token: string) =>
-		request<RegistrationChallenge>('POST', '/api/auth/invite/start', { token }),
+		request<RegistrationChallenge>('POST', '/api/auth/invite/start', {
+			token,
+		} satisfies InviteToken),
 	inviteFinish: (ceremony: string, credential: RegistrationResponseJSON, token: string) =>
-		signedIn(request<Me>('POST', '/api/auth/invite/finish', { ceremony, credential, token })),
+		signedIn(
+			request<Me>('POST', '/api/auth/invite/finish', {
+				ceremony,
+				credential,
+				token,
+			} satisfies SetUpFinish),
+		),
 	setupStart: (name: string, token: string) =>
-		request<RegistrationChallenge>('POST', '/api/auth/setup/start', { name, token }),
+		request<RegistrationChallenge>('POST', '/api/auth/setup/start', {
+			name,
+			token,
+		} satisfies SetUp),
 	setupFinish: (ceremony: string, credential: RegistrationResponseJSON, token: string) =>
-		signedIn(request<Me>('POST', '/api/auth/setup/finish', { ceremony, credential, token })),
+		signedIn(
+			request<Me>('POST', '/api/auth/setup/finish', {
+				ceremony,
+				credential,
+				token,
+			} satisfies SetUpFinish),
+		),
 	login: (name: string, password: string) =>
-		signedIn(request<Me>('POST', '/api/auth/login', { name, password })),
+		signedIn(request<Me>('POST', '/api/auth/login', { name, password } satisfies Credentials)),
 	/** Without a name, the passkey names its user. */
 	passkeyLoginStart: (name?: string) =>
-		request<SignInChallenge>('POST', '/api/auth/passkey/start', name ? { name } : {}),
+		request<SignInChallenge>(
+			'POST',
+			'/api/auth/passkey/start',
+			(name ? { name } : {}) satisfies MaybeNamed,
+		),
 	/** A sign-in waiting in the name field's autofill. */
 	passkeyAutofillStart: () => request<SignInChallenge>('POST', '/api/auth/passkey/autofill', {}),
 	passkeyLoginFinish: (ceremony: string, credential: AuthenticationResponseJSON) =>
-		signedIn(request<Me>('POST', '/api/auth/passkey/finish', { ceremony, credential })),
+		signedIn(
+			request<Me>('POST', '/api/auth/passkey/finish', { ceremony, credential } satisfies Finish),
+		),
 	logout: async () => {
 		await request<void>('POST', '/api/auth/logout');
 		rememberCsrf(null);
@@ -642,19 +331,23 @@ export const api = {
 		request<{ entry: string }>('PUT', '/api/account/password', {
 			...(current !== undefined && { current }),
 			password,
-		}),
+		} satisfies PasswordChange),
 	passkeys: () => request<Passkey[]>('GET', '/api/account/passkeys'),
 	/** Without a name, the passkey is named after this browser. */
 	passkeyAddStart: (name?: string) =>
-		request<RegistrationChallenge>('POST', '/api/account/passkeys/start', name ? { name } : {}),
+		request<RegistrationChallenge>(
+			'POST',
+			'/api/account/passkeys/start',
+			(name ? { name } : {}) satisfies MaybeNamed,
+		),
 	/** The passkey keeps the name its start settled. */
 	passkeyAddFinish: (ceremony: string, credential: RegistrationResponseJSON) =>
 		request<{ entry: string; passkey: Passkey }>('POST', '/api/account/passkeys/finish', {
 			ceremony,
 			credential,
-		}),
+		} satisfies AddFinish),
 	renamePasskey: (name: string, to: string) =>
-		request<{ entry: string }>('PATCH', passkey(name), { name: to }),
+		request<{ entry: string }>('PATCH', passkey(name), { name: to } satisfies Named),
 	removePasskey: (name: string) => request<{ entry: string }>('DELETE', passkey(name)),
 	sessions: () => request<Session[]>('GET', '/api/account/sessions'),
 	endSession: (id: string) =>
@@ -662,14 +355,13 @@ export const api = {
 	users: () => request<Users>('GET', '/api/users'),
 	inviteUser: (name: string) =>
 		request<{ token: string; expires: string; entry: string }>('POST', `${user(name)}/invite`, {}),
-	addUser: (body: { name: string; role: Role; password?: string; keep_library?: boolean }) =>
-		request<{ entry: string }>('POST', '/api/users', body),
-	updateUser: (name: string, patch: { role: Role }) =>
+	addUser: (body: NewUser) => request<{ entry: string }>('POST', '/api/users', body),
+	updateUser: (name: string, patch: UserPatch) =>
 		request<{ entry: string }>('PATCH', user(name), patch),
 	resetPassword: (name: string, password: string) =>
-		request<{ entry: string }>('PUT', `${user(name)}/password`, { password }),
+		request<{ entry: string }>('PUT', `${user(name)}/password`, { password } satisfies NewPassword),
 	removeUser: (name: string) => request<{ entry: string }>('DELETE', user(name)),
-	addToken: (name: string, token: { name: string; scope: Scope; expires?: string }) =>
+	addToken: (name: string, token: NewToken) =>
 		request<{ token: string; entry: string }>('POST', `${user(name)}/tokens`, token),
 	revokeToken: (name: string, token: string) =>
 		request<{ entry: string }>('DELETE', `${user(name)}/tokens/${encodeURIComponent(token)}`),
@@ -679,9 +371,9 @@ export const api = {
 			'GET',
 			`/api/scanners/options?${new URLSearchParams({ host, device })}`,
 		),
-	scannerHosts: () => request<{ hosts: string[] }>('GET', '/api/scanners/hosts'),
+	scannerHosts: () => request<ScannerHosts>('GET', '/api/scanners/hosts'),
 	saveScannerHosts: (hosts: string[]) =>
-		request<{ hosts: string[] }>('PUT', '/api/scanners/hosts', { hosts }),
+		request<ScannerHosts>('PUT', '/api/scanners/hosts', { hosts } satisfies ScannerHosts),
 	startScan: () => request<ScanSession>('POST', '/api/scans'),
 	scanSession: (id: string) => request<ScanSession>('GET', scan(id)),
 	scanPage: (id: string, page: ScanRequest) =>

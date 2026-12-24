@@ -133,7 +133,7 @@
 			const last = saved();
 			const pick = chooseSettings(offered, last?.scanner === key ? last : null);
 			caps = offered;
-			resolution = String(pick.resolution);
+			resolution = pick.resolution === null ? '' : String(pick.resolution);
 			mode = pick.mode ?? '';
 			source = pick.source ?? '';
 		} catch (e) {

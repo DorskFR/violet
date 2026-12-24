@@ -17,6 +17,8 @@ This project follows kihon (`~/Documents/kihon`, from `github.com/DorskFR/kihon`
 - Commands: `make lint`, `make test`, `make gate` (both), `make run` (server on :8080 over `./library`), `make dev`
   (Vite on :5173 proxying `/api`). Cargo runs under `flock ~/.cache/violet-build.lock`; use the
   Makefile targets or the same `flock` prefix.
+- `web/src/lib/api-types.ts` is generated from the Rust structs; after changing one, run
+  `UPDATE_BINDINGS=1 cargo test -p violet --lib bindings` (a stale file fails that test).
 - Deploy: the `violet` overlay in the infra repo, image `ghcr.io/dorskfr/violet:<ver>`, library
   on an NFS-backed PVC, vision model served from the GPU node.
 - Tracker: YouTrack `VIO`.

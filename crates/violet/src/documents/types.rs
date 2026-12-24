@@ -7,6 +7,7 @@ use violet_core::{DuplicateCopy, Fact, Sidecar};
 use crate::Result;
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "Document"))]
 pub struct DocumentView {
 	/// Relative to `library/`.
 	pub path: PathBuf,
@@ -26,6 +27,7 @@ pub struct Changed<T> {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct SplitResult {
 	pub documents: Vec<Uuid>,
 }
@@ -50,7 +52,9 @@ fn nullable<'de, D: Deserializer<'de>>(
 	Option::<String>::deserialize(deserializer).map(Some)
 }
 
+/// One side of a pair of possible duplicates.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "DuplicateCopy"))]
 pub struct DuplicateView {
 	#[serde(flatten)]
 	pub copy: DuplicateCopy,

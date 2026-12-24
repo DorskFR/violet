@@ -37,7 +37,8 @@ async fn scanners(
 
 #[derive(serde::Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ScannerHosts {
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub(crate) struct ScannerHosts {
 	hosts: Vec<String>,
 }
 

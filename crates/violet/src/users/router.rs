@@ -42,11 +42,12 @@ pub(crate) fn keeps_admin(
 }
 
 #[derive(serde::Serialize)]
-struct UsersAnswer {
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "Users"))]
+pub(crate) struct UsersAnswer {
 	/// Whether the library has a users file; without one everyone is the implicit admin.
 	configured: bool,
 	users: Vec<users::UserView>,
-	/// Names without an account whose library is still there.
+	/// Names, in lower case, without an account whose library is still there.
 	left_libraries: Vec<String>,
 }
 
@@ -68,13 +69,16 @@ async fn list_users(
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct NewUser {
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub(crate) struct NewUser {
 	name: String,
 	role: Role,
 	#[serde(default)]
+	#[cfg_attr(test, ts(optional))]
 	password: Option<String>,
 	/// Gives the account the library a removed user of that name left.
 	#[serde(default)]
+	#[cfg_attr(test, ts(as = "Option<bool>", optional))]
 	keep_library: bool,
 }
 
@@ -105,7 +109,8 @@ async fn add_user(
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct UserPatch {
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub(crate) struct UserPatch {
 	role: Role,
 }
 
@@ -129,7 +134,8 @@ async fn update_user(
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct NewPassword {
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub(crate) struct NewPassword {
 	password: String,
 }
 
@@ -177,10 +183,12 @@ async fn remove_user(
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct NewToken {
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub(crate) struct NewToken {
 	name: String,
 	scope: Scope,
 	#[serde(default, with = "time::serde::rfc3339::option")]
+	#[cfg_attr(test, ts(optional, type = "string"))]
 	expires: Option<time::OffsetDateTime>,
 }
 

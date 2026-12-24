@@ -207,7 +207,7 @@ export class MockScanners {
 		if (body.source !== undefined && !caps.sources.includes(body.source)) {
 			throw new MockError(400, `the scanner has no source ${body.source}`);
 		}
-		const wanted = body.resolution ?? caps.resolution;
+		const wanted = body.resolution ?? caps.resolution ?? 300;
 		const dpi = caps.resolutions.reduce((a, b) =>
 			Math.abs(b - wanted) < Math.abs(a - wanted) ? b : a,
 		);

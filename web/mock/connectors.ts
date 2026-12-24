@@ -341,7 +341,7 @@ export class MockConnectors {
 		if (!SCHEDULE.test(input.schedule)) {
 			throw new MockError(400, `unknown schedule "${input.schedule}"`);
 		}
-		if (!/^[+-]\d{2}:\d{2}$/.test(input.utc_offset)) {
+		if (input.utc_offset && !/^[+-]\d{2}:\d{2}$/.test(input.utc_offset)) {
 			throw new MockError(400, `"${input.utc_offset}" is not a UTC offset such as +09:00`);
 		}
 	}
@@ -365,7 +365,7 @@ export class MockConnectors {
 			username: input.username.trim(),
 			password_set: true,
 			schedule: input.schedule,
-			utc_offset: input.utc_offset,
+			utc_offset: input.utc_offset || '+00:00',
 			area: input.area,
 			tags: input.tags,
 			options: input.options,
@@ -397,7 +397,7 @@ export class MockConnectors {
 		Object.assign(connector, {
 			username,
 			schedule: input.schedule,
-			utc_offset: input.utc_offset,
+			utc_offset: input.utc_offset || '+00:00',
 			area: input.area,
 			tags: input.tags,
 			options: input.options,

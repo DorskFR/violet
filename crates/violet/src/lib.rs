@@ -4,6 +4,8 @@ pub mod account;
 pub mod activity;
 pub mod app;
 pub mod auth;
+#[cfg(test)]
+mod bindings;
 pub mod cache;
 pub mod change;
 pub mod connectors;

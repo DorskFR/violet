@@ -62,8 +62,10 @@ pub struct Mailbox {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "MailStatus"))]
 pub struct MailView {
-	/// The newest handled mails of the mailboxes the user sees.
+	/// The newest handled mails of the mailboxes the user sees; `account` is the name of the
+	/// mailbox, an `imap` connector.
 	pub processed: Vec<ProcessedMail>,
 }
 

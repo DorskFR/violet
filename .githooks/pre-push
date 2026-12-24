@@ -1,4 +1,5 @@
 #!/bin/sh
-# Checked at every push, also of a passed tree: the advisories change while the tree does not.
+# Fast checks only: CI runs clippy and both suites on every pull request, before a merge.
 if command -v audit-locks >/dev/null; then audit-locks </dev/null || exit 1; fi
-exec $(command -v gate-once && echo --pushed --) make --no-print-directory gate/all
+cargo fmt --all --check || exit 1
+cd web && npx --no-install biome check .

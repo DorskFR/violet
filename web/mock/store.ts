@@ -240,6 +240,7 @@ export class MockStore {
 			},
 			failed,
 			model: { vision: true, text: false },
+			journal: null,
 		};
 	}
 
@@ -298,7 +299,7 @@ export class MockStore {
 		const hits: Hit[] = matches
 			.slice(offset, offset + limit)
 			.map(({ doc, snippet }) => this.hit(doc, snippet));
-		return { total: matches.length, hits };
+		return { total: matches.length, hits, partial: false, understood: { terms: [] } };
 	}
 
 	private hit(doc: MockDocument, snippet: string | null): Hit {
@@ -400,7 +401,8 @@ export class MockStore {
 		const before = structuredClone(doc);
 		const fields = Object.entries(patch).filter(([, value]) => value !== undefined);
 		const same = fields.every(
-			([key, value]) => JSON.stringify(doc.sidecar[key]) === JSON.stringify(value),
+			([key, value]) =>
+				JSON.stringify(doc.sidecar[key as keyof DocumentPatch]) === JSON.stringify(value),
 		);
 		if (same) return { entry: null, ...this.view(doc) };
 		Object.assign(doc.sidecar, Object.fromEntries(fields), {

@@ -152,45 +152,40 @@ enum How {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ConnectorChoice"))]
 pub struct Choice {
 	pub value: String,
 	pub label: String,
 }
 
-/// How the settings ask for an option of a kind.
+/// How the settings ask for an option of a kind; see [`OptionSpec`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub enum OptionInput {
-	/// A line of text, sent as a string, left out when empty unless `required`.
 	Text {
 		default: Option<String>,
 		required: bool,
 		placeholder: Option<String>,
 	},
-	/// A whole number, sent as a number or left out.
 	Number {
 		default: Option<i64>,
 		min: Option<i64>,
 		max: Option<i64>,
 	},
-	/// Sent as true or false.
-	Boolean { default: bool },
-	/// One of `choices`, sent as its value.
+	Boolean {
+		default: bool,
+	},
 	Choice {
 		choices: Vec<Choice>,
 		default: String,
 	},
-	/// Any of `choices`, sent as an array of their values; `default` when the option is left out.
 	Choices {
 		choices: Vec<Choice>,
 		default: Vec<String>,
 	},
-	/// A day, sent as `YYYY-MM-DD` or left out.
 	Date,
-	/// Lines of text, sent as an array of strings.
 	TextList,
-	/// A group of `fields` filled in at least `min` times, sent as an array of objects with a
-	/// key per field; `item` is what one of them is called.
 	Group {
 		item: String,
 		fields: Vec<OptionSpec>,
@@ -198,7 +193,14 @@ pub enum OptionInput {
 	},
 }
 
+/// An option of a kind: how the form asks for it and how it is sent. `text`: a string, left out
+/// when empty unless `required`. `number`: a whole number, or left out. `boolean`: true or false.
+/// `choice`: the value of one of `choices`. `choices`: an array of the values of any of them,
+/// `default` when left out. `date`: `YYYY-MM-DD`, or left out. `text_list`: an array of strings.
+/// `group`: an array of at least `min` objects with a key per field; `item` is what one of them
+/// is called.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ConnectorOption"))]
 pub struct OptionSpec {
 	pub name: String,
 	pub label: String,
@@ -209,6 +211,7 @@ pub struct OptionSpec {
 
 /// A kind as the settings show it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ConnectorKind"))]
 pub struct KindView {
 	pub kind: String,
 	pub label: String,
@@ -306,6 +309,7 @@ impl Kinds {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ConnectorReport"))]
 pub struct Report {
 	/// Documents the site listed.
 	pub listed: u32,
@@ -316,13 +320,15 @@ pub struct Report {
 	pub errors: Vec<String>,
 }
 
+/// `needs_code`: a login started from the settings waits for the code the site sent.
+/// `needs_login`: nothing is saved to sign in with, or a run met a code prompt; runs wait for a
+/// login.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ConnectorAuth"))]
 pub enum Auth {
 	Ready,
-	/// A login started from the settings waits for the code the site sent.
 	NeedsCode,
-	/// Nothing is saved to sign in with, or a run met a code prompt; runs wait for a login.
 	NeedsLogin,
 }
 
@@ -425,6 +431,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ConnectorCounts"))]
 pub struct Counts {
 	pub ingested: u64,
 	pub skipped: u64,
@@ -432,6 +439,7 @@ pub struct Counts {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "Connector"))]
 pub struct ConnectorView {
 	pub name: String,
 	pub kind: String,
@@ -442,14 +450,18 @@ pub struct ConnectorView {
 	pub utc_offset: String,
 	pub area: Option<String>,
 	pub tags: Vec<String>,
+	#[cfg_attr(test, ts(type = "Record<string, unknown>"))]
 	pub options: serde_json::Value,
 	/// None while runs wait for a login.
 	#[serde(with = "time::serde::rfc3339::option")]
+	#[cfg_attr(test, ts(type = "string | null"))]
 	pub next_run: Option<OffsetDateTime>,
 	pub running: bool,
 	#[serde(with = "time::serde::rfc3339::option")]
+	#[cfg_attr(test, ts(type = "string | null"))]
 	pub last_run: Option<OffsetDateTime>,
 	#[serde(with = "time::serde::rfc3339::option")]
+	#[cfg_attr(test, ts(type = "string | null"))]
 	pub last_success: Option<OffsetDateTime>,
 	pub last_error: Option<String>,
 	pub last_report: Option<Report>,
@@ -460,6 +472,7 @@ pub struct ConnectorView {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ConnectorsStatus"))]
 pub struct ConnectorsView {
 	pub connectors: Vec<ConnectorView>,
 	/// The newest handled remote documents.
@@ -467,6 +480,7 @@ pub struct ConnectorsView {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ConnectorLogin"))]
 pub struct LoginView {
 	pub name: String,
 	pub auth: Auth,
