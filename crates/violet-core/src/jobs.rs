@@ -44,6 +44,10 @@ pub struct Job {
 	pub updated_at: OffsetDateTime,
 }
 
+const SECOND: i64 = 1_000_000_000;
+const FIRST_RETRY: i64 = 60 * SECOND;
+const LAST_RETRY: i64 = 30 * 60 * SECOND;
+
 /// How often the process may stop while it works a job before the job is given up.
 pub const MAX_CRASHES: u32 = 3;
 
@@ -106,7 +110,7 @@ impl JobQueue {
 			 VALUES (?1, ?2, ?3, ?4, 'pending', ?5)
 			 ON CONFLICT (library, kind, key) DO UPDATE
 			 SET state = 'pending', payload = excluded.payload, error = NULL,
-			     updated_at = excluded.updated_at
+			     updated_at = excluded.updated_at, retries = 0, retry_at = NULL
 			 WHERE jobs.state = 'failed' AND jobs.crashes < ?6",
 			values![
 				kind.as_str(),
@@ -146,7 +150,7 @@ impl JobQueue {
 			.as_deref()
 			.and_then(JobState::parse))
 	}
-	/// Oldest pending job, marked running.
+	/// Oldest pending job that does not wait for its next try, marked running.
 	pub fn claim(&self) -> crate::Result<Option<Job>> {
 		self.state
 			.store
@@ -156,7 +160,7 @@ impl JobQueue {
 						"UPDATE jobs SET state = 'running', attempts = attempts + 1,
 						 updated_at = ?2
 						 WHERE id = (SELECT id FROM jobs WHERE library = ?1 AND state = 'pending'
-						 ORDER BY id LIMIT 1)
+						 AND (retry_at IS NULL OR retry_at <= ?2) ORDER BY id LIMIT 1)
 						 RETURNING {COLUMNS}"
 					),
 					values![&self.state.library, now()],
@@ -170,6 +174,30 @@ impl JobQueue {
 	}
 	pub fn fail(&self, id: i64, error: &str) -> crate::Result<()> {
 		self.finish(id, JobState::Failed, Some(error))
+	}
+	/// A job back to pending that could not be done for now, such as while a model is away. It
+	/// waits a minute before the next try, then twice as long each time, up to half an hour.
+	pub fn postpone(&self, id: i64, error: &str) -> crate::Result<()> {
+		let changed = self.state.store.write(|tx| {
+			let Some(row) = tx.first(
+				"SELECT retries FROM jobs WHERE library = ?1 AND id = ?2",
+				values![&self.state.library, id],
+			)?
+			else {
+				return Ok(0);
+			};
+			let doublings = row.u32(0)?.min(16);
+			let wait = (FIRST_RETRY << doublings).min(LAST_RETRY);
+			tx.execute(
+				"UPDATE jobs SET state = 'pending', error = ?3, updated_at = ?4, crashes = 0,
+				 retries = retries + 1, retry_at = ?5 WHERE library = ?1 AND id = ?2",
+				values![&self.state.library, id, error, now(), now() + wait],
+			)
+		})?;
+		if changed == 0 {
+			return Err(crate::Error::NotFound(format!("job {id}")));
+		}
+		Ok(())
 	}
 	/// Jobs a dead process left running back to pending, at startup. One that was running each
 	/// of the last [`MAX_CRASHES`] times fails instead: it is what stops the process. Returns
@@ -233,7 +261,8 @@ impl JobQueue {
 
 	fn finish(&self, id: i64, state: JobState, error: Option<&str>) -> crate::Result<()> {
 		let changed = self.change(
-			"UPDATE jobs SET state = ?3, error = ?4, updated_at = ?5, crashes = 0
+			"UPDATE jobs SET state = ?3, error = ?4, updated_at = ?5, crashes = 0,
+			 retries = 0, retry_at = NULL
 			 WHERE library = ?1 AND id = ?2",
 			values![id, state.as_str(), error, now()],
 		)?;
@@ -499,7 +528,43 @@ mod tests {
 	}
 
 	#[test]
+	fn a_postponed_job_waits_longer_each_time_and_holds_up_no_other() {
+		let (_dir, queue) = queue();
+		queue.enqueue(JobKind::Ingest, "aaa", &json!({})).unwrap();
+		queue.enqueue(JobKind::Ingest, "bbb", &json!({})).unwrap();
+		let store = &queue.state.store;
+		let minutes = |id: i64| {
+			let sql = "SELECT retry_at - updated_at FROM jobs WHERE id = ?1";
+			let row = store.read(|tx| tx.first(sql, values![id])).unwrap();
+			(row.unwrap().int(0).unwrap() + SECOND) / SECOND / 60
+		};
+		let id = queue.claim().unwrap().unwrap().id;
+		for expected in [1, 2, 4, 8, 16, 30, 30] {
+			queue.postpone(id, "model is away").unwrap();
+			assert_eq!(minutes(id), expected);
+			assert_eq!(count(&queue, JobState::Failed), 0);
+		}
+		assert_eq!(queue.claim().unwrap().unwrap().key, "bbb");
+		assert!(queue.claim().unwrap().is_none(), "aaa waits");
+		assert!(!queue.enqueue(JobKind::Ingest, "aaa", &json!({})).unwrap());
+
+		store
+			.write(|tx| tx.execute("UPDATE jobs SET retry_at = 1 WHERE id = ?1", values![id]))
+			.unwrap();
+		assert_eq!(queue.claim().unwrap().unwrap().id, id);
+		queue.complete(id).unwrap();
+		assert!(queue.reopen(JobKind::Ingest, "aaa", &json!({})).unwrap());
+		assert_eq!(queue.claim().unwrap().unwrap().id, id);
+		queue.postpone(id, "model is away").unwrap();
+		assert_eq!(minutes(id), 1, "a finished job starts over");
+	}
+
+	#[test]
 	fn finishing_an_unknown_job_is_not_found() {
+		assert!(matches!(
+			queue().1.postpone(42, "x"),
+			Err(crate::Error::NotFound(_))
+		));
 		let (_dir, queue) = queue();
 		assert!(matches!(queue.complete(42), Err(crate::Error::NotFound(_))));
 		assert!(matches!(

@@ -504,6 +504,24 @@ async fn a_failing_model_fails_the_job_and_leaves_the_file() {
 }
 
 #[tokio::test]
+async fn a_model_that_is_away_leaves_the_job_waiting() {
+	let fake = Fake::start(|_| (503, "loading".into())).await;
+	let harness = Harness::new(fake.models());
+	harness.drop_file("three.pdf", &text_pdf(&["some words on a page"]));
+	assert_eq!(queue_inbox(&harness), 1);
+	let done = watcher::drain(&harness.app).await.unwrap();
+	assert_eq!(done.len(), 1, "it is not tried again at once");
+	assert!(done[0].1.is_err());
+
+	let status = status::status(&harness.app, ModelStatus::default()).unwrap();
+	assert_eq!(
+		(status.jobs.pending, status.jobs.failed, status.inbox),
+		(1, 0, 1)
+	);
+	assert_eq!(harness.inbox(), ["three.pdf"]);
+}
+
+#[tokio::test]
 async fn a_job_that_takes_too_long_fails_visibly_and_leaves_the_file() {
 	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
 	let base_url = format!("http://{}/v1", listener.local_addr().unwrap());

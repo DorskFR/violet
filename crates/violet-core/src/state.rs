@@ -61,6 +61,9 @@ pub struct MailRecord {
 	pub files: u32,
 	pub detail: Option<String>,
 	pub error: Option<String>,
+	/// What the rule that looked at it takes, on one line: a skipped mail is held back from
+	/// rules that take the same, and from no other.
+	pub takes: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -159,6 +162,7 @@ pub struct ConnectorHint {
 
 const MAIL_COLUMNS: &str = "id, account, folder, uidvalidity, uid, message_id, sender, subject, \
 	received, status, files, detail, error, processed_at";
+const WAITS: &str = "waits to be fetched again";
 const ITEM_COLUMNS: &str =
 	"id, connector, remote_id, sha256, title, date, status, detail, error, fetched_at";
 
@@ -222,25 +226,32 @@ impl LibraryState {
 		ConnectorStore::new(self.clone())
 	}
 
-	/// Of `uids`, the ones already handled in this folder at this UIDVALIDITY.
+	/// Of `uids`, the ones in this folder at this UIDVALIDITY that a rule taking `takes` has no
+	/// business with any more: taken, or skipped by a rule that takes the same. A failed mail is
+	/// not one of them.
 	pub fn mail_handled(
 		&self,
 		account: &str,
 		folder: &str,
 		uidvalidity: u32,
+		takes: &str,
 		uids: &[u32],
 	) -> crate::Result<HashSet<u32>> {
 		let known: HashSet<u32> = self
 			.store
 			.read(|tx| {
 				tx.query(
-					"SELECT uid FROM mail_processed WHERE library = ?1 AND account = ?2
-					 AND folder = ?3 AND uidvalidity = ?4",
+					"SELECT uid, status, skipped_by FROM mail_processed WHERE library = ?1
+					 AND account = ?2 AND folder = ?3 AND uidvalidity = ?4",
 					values![&self.library, account, folder, uidvalidity],
 				)
 			})?
 			.iter()
-			.map(|row| row.u32(0))
+			.filter_map(|row| match held(row, takes) {
+				Ok(true) => Some(row.u32(0)),
+				Ok(false) => None,
+				Err(error) => Some(Err(error)),
+			})
 			.collect::<Result<_, _>>()?;
 		Ok(uids
 			.iter()
@@ -249,15 +260,12 @@ impl LibraryState {
 			.collect())
 	}
 
-	/// Whether a mail with this Message-ID was handled, in any folder of any of `accounts`.
-	pub fn mail_message_handled(
-		&self,
-		message_id: &str,
-		accounts: &[String],
-	) -> crate::Result<bool> {
+	/// Whether a mail with this Message-ID was taken, from any folder of any of `accounts`.
+	pub fn mail_message_taken(&self, message_id: &str, accounts: &[String]) -> crate::Result<bool> {
 		let handled = self.store.read(|tx| {
 			tx.query(
-				"SELECT DISTINCT account FROM mail_processed WHERE library = ?1 AND message_id = ?2",
+				"SELECT DISTINCT account FROM mail_processed
+				 WHERE library = ?1 AND message_id = ?2 AND status = 'ingested'",
 				values![&self.library, message_id],
 			)
 		})?;
@@ -287,9 +295,9 @@ impl LibraryState {
 		owner: Option<&str>,
 	) -> crate::Result<i64> {
 		self.store.write(|tx| {
-			tx.execute(
+			let before = tx.first(
 				"DELETE FROM mail_processed WHERE library = ?1 AND account = ?2 AND folder = ?3
-				 AND uidvalidity = ?4 AND uid = ?5",
+				 AND uidvalidity = ?4 AND uid = ?5 RETURNING status, skipped_by",
 				values![
 					&self.library,
 					&record.account,
@@ -298,10 +306,13 @@ impl LibraryState {
 					record.uid
 				],
 			)?;
+			let skipped_by = skipped_by(before.as_ref(), record)?;
 			let row = tx.first(
 				"INSERT INTO mail_processed (library, account, folder, uidvalidity, uid,
-				 message_id, sender, subject, received, status, files, detail, error, processed_at)
-				 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14) RETURNING id",
+				 message_id, sender, subject, received, status, files, detail, error, processed_at,
+				 skipped_by)
+				 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+				 RETURNING id",
 				values![
 					&self.library,
 					&record.account,
@@ -316,7 +327,8 @@ impl LibraryState {
 					record.files,
 					&record.detail,
 					&record.error,
-					now()
+					now(),
+					skipped_by
 				],
 			)?;
 			for (sha256, hint) in hints {
@@ -460,6 +472,45 @@ impl LibraryState {
 			)?;
 			self.forget_hints(tx, "mail_files", "/mail/account", account)
 		})
+	}
+
+	/// The mails of this folder at this UIDVALIDITY that failed or were asked for again.
+	pub fn mail_failed(
+		&self,
+		account: &str,
+		folder: &str,
+		uidvalidity: u32,
+	) -> crate::Result<Vec<u32>> {
+		self.store
+			.read(|tx| {
+				tx.query(
+					"SELECT uid FROM mail_processed WHERE library = ?1 AND account = ?2
+					 AND folder = ?3 AND uidvalidity = ?4 AND status = 'failed' ORDER BY uid",
+					values![&self.library, account, folder, uidvalidity],
+				)
+			})?
+			.iter()
+			.map(|row| row.u32(0))
+			.collect()
+	}
+
+	/// Marks a mail that was not taken as one to look at again, and forgets one that was.
+	/// Returns the row as it was.
+	pub fn mail_retry(&self, id: i64) -> crate::Result<Option<ProcessedMail>> {
+		let Some(before) = self.mail_item(id)? else {
+			return Ok(None);
+		};
+		if before.status == MailStatus::Ingested {
+			return self.mail_forget(id);
+		}
+		self.store.write(|tx| {
+			tx.execute(
+				"UPDATE mail_processed SET status = 'failed', skipped_by = NULL, detail = NULL,
+				 error = ?3 WHERE library = ?1 AND id = ?2",
+				values![&self.library, id, WAITS],
+			)
+		})?;
+		Ok(Some(before))
 	}
 
 	/// Forgets a handled mail so the next sync takes it again. Returns the row.
@@ -674,6 +725,36 @@ impl LibraryState {
 	}
 }
 
+/// Whether the row (status, skipped_by) keeps its mail from a rule that takes `takes`. Rows from
+/// before the rules were kept name none and hold a skipped mail back from all.
+fn held(row: &Row, takes: &str) -> crate::Result<bool> {
+	let skipped = |rules: String| rules.lines().any(|rule| rule == takes);
+	Ok(match MailStatus::parse(&row.text(1)?) {
+		MailStatus::Ingested => true,
+		MailStatus::Skipped => row.opt_text(2)?.is_none_or(skipped),
+		MailStatus::Failed => row.opt_text(2)?.is_some_and(skipped),
+	})
+}
+
+/// The rules to keep with a mail, one per line: the one that looked at it now and, when that
+/// one did not take it, those that skipped it `before` (status, skipped_by).
+fn skipped_by(before: Option<&Row>, record: &MailRecord) -> crate::Result<Option<String>> {
+	if record.status == MailStatus::Ingested {
+		return Ok(None);
+	}
+	let mut rules = match before {
+		Some(row) => row.opt_text(1)?.unwrap_or_default(),
+		None => String::new(),
+	};
+	if record.status == MailStatus::Skipped && !rules.lines().any(|rule| rule == record.takes) {
+		if !rules.is_empty() {
+			rules.push('\n');
+		}
+		rules.push_str(&record.takes);
+	}
+	Ok(Some(rules))
+}
+
 fn inserted(row: Option<Row>) -> crate::Result<i64> {
 	row.ok_or_else(|| Error::Database("an insert returned no id".into()))?
 		.int(0)
@@ -697,7 +778,59 @@ mod tests {
 			files: 1,
 			detail: None,
 			error: None,
+			takes: "pdf".into(),
 		}
+	}
+
+	#[test]
+	fn a_mail_is_held_back_only_by_what_became_of_it() {
+		let dir = tempfile::tempdir().unwrap();
+		let state = crate::store::testing::store(dir.path()).library("sam");
+		let held = |takes: &str| {
+			let held = state.mail_handled("home", "INBOX", 7, takes, &[1]).unwrap();
+			!held.is_empty()
+		};
+		let record = |takes: &str, status| {
+			let record = MailRecord {
+				takes: takes.into(),
+				..mail(1, "a@example.com", status)
+			};
+			state.mail_record(&record, &[]).unwrap();
+		};
+		record("pdf", MailStatus::Failed);
+		assert!(!held("pdf"));
+		record("pdf", MailStatus::Skipped);
+		assert!(held("pdf") && !held("eml"));
+		record("eml", MailStatus::Failed);
+		assert!(held("pdf") && !held("eml"), "a failure is not a skip");
+		record("eml", MailStatus::Skipped);
+		assert!(held("pdf") && held("eml") && !held("both"));
+		record("both", MailStatus::Ingested);
+		assert!(held("pdf") && held("eml") && held("other"));
+
+		record("pdf", MailStatus::Skipped);
+		state
+			.store
+			.write(|tx| tx.execute("UPDATE mail_processed SET skipped_by = NULL", vec![]))
+			.unwrap();
+		assert!(held("pdf") && held("eml"), "a row of an earlier violet");
+
+		assert!(state.mail_failed("home", "INBOX", 7).unwrap().is_empty());
+		let id = state.mail_processed(None, 1).unwrap()[0].id;
+		assert_eq!(
+			state.mail_retry(id).unwrap().unwrap().status,
+			MailStatus::Skipped
+		);
+		assert!(!held("pdf"), "asked for again");
+		assert_eq!(state.mail_failed("home", "INBOX", 7).unwrap(), [1]);
+		assert!(state.mail_failed("home", "INBOX", 8).unwrap().is_empty());
+		record("pdf", MailStatus::Ingested);
+		let id = state.mail_processed(None, 1).unwrap()[0].id;
+		state.mail_retry(id).unwrap();
+		assert!(
+			!state.mail_known("home").unwrap(),
+			"a taken one is forgotten"
+		);
 	}
 
 	#[test]
@@ -729,23 +862,25 @@ mod tests {
 			.unwrap();
 		state.mail_set_error(first, "store refused").unwrap();
 
-		let handled = state.mail_handled("home", "INBOX", 7, &[2, 3, 4]).unwrap();
+		let handled = state
+			.mail_handled("home", "INBOX", 7, "pdf", &[2, 3, 4])
+			.unwrap();
 		assert_eq!(handled, HashSet::from([3, 4]));
 		assert!(
 			state
-				.mail_handled("home", "INBOX", 8, &[3])
+				.mail_handled("home", "INBOX", 8, "pdf", &[3])
 				.unwrap()
 				.is_empty()
 		);
 		assert!(
 			state
-				.mail_handled("home", "Archive", 7, &[3])
+				.mail_handled("home", "Archive", 7, "pdf", &[3])
 				.unwrap()
 				.is_empty()
 		);
 		let handled = |state: &LibraryState, message_id: &str, accounts: &[&str]| {
 			let accounts: Vec<String> = accounts.iter().map(ToString::to_string).collect();
-			state.mail_message_handled(message_id, &accounts).unwrap()
+			state.mail_message_taken(message_id, &accounts).unwrap()
 		};
 		assert!(handled(&state, "a@example.com", &["work", "home"]));
 		assert!(!handled(&state, "a@example.com", &["work"]));
@@ -773,7 +908,9 @@ mod tests {
 		assert!(state.mail_forget(first).unwrap().is_none());
 		assert!(!handled(&state, "a@example.com", &["home"]));
 		assert_eq!(
-			state.mail_handled("home", "INBOX", 7, &[3, 4]).unwrap(),
+			state
+				.mail_handled("home", "INBOX", 7, "pdf", &[3, 4])
+				.unwrap(),
 			HashSet::from([4])
 		);
 

@@ -86,6 +86,15 @@ pub struct RemoteDoc {
 	pub date: Option<String>,
 }
 
+/// Documents of a site that belong together, such as its payslips.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sort {
+	/// What their remote ids start with.
+	pub prefix: &'static str,
+	/// In the plural.
+	pub label: &'static str,
+}
+
 /// One site. A value serves one login and the run, or the code entry, that follows it. Its
 /// errors are shown to the connector's owner and logged, so they must hold no credential,
 /// cookie or token.
@@ -106,6 +115,13 @@ pub trait Connector: Send {
 
 	/// Every document the site holds now, signed in.
 	fn list(&mut self) -> BoxFuture<'_, anyhow::Result<Vec<RemoteDoc>>>;
+
+	/// The sorts of documents the last [`Connector::list`] found none of on the site, whatever
+	/// the options leave out. Once one of a sort was fetched, none is an error: the site
+	/// changed, or showed something else.
+	fn missing(&self) -> Vec<Sort> {
+		Vec::new()
+	}
 
 	fn fetch<'a>(&'a mut self, remote_id: &'a str) -> BoxFuture<'a, anyhow::Result<Vec<u8>>>;
 }
@@ -937,6 +953,14 @@ async fn fetch_new(
 		let name = config.name.clone();
 		blocking(app, move |app| Ok(app.state.connector_handled(&name)?)).await?
 	};
+	for sort in connector.missing() {
+		if handled.iter().any(|id| id.starts_with(sort.prefix)) {
+			report.errors.push(format!(
+				"the site lists no {} any more, but did before",
+				sort.label
+			));
+		}
+	}
 	let mut seen = HashSet::new();
 	for doc in listed {
 		if handled.contains(&doc.remote_id) || !seen.insert(doc.remote_id.clone()) {

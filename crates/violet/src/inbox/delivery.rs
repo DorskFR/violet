@@ -137,6 +137,7 @@ mod tests {
 			files: names.len() as u32,
 			detail: None,
 			error: None,
+			takes: String::new(),
 		};
 		let files = names
 			.iter()

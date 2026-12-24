@@ -98,6 +98,7 @@ fn criteria(rule: &Rule, today: time::Date) -> Criteria {
 		},
 		unseen: rule.action == MailAction::Seen,
 		unflagged: rule.action == MailAction::Flag,
+		uids: Vec::new(),
 	}
 }
 
@@ -114,16 +115,38 @@ async fn sync_rule(
 	report: &mut Report,
 ) -> anyhow::Result<()> {
 	let uidvalidity = session.select(&rule.folder).await?;
-	let uids = session.search(&criteria(rule, app.now().date())).await?;
+	let criteria = criteria(rule, app.now().date());
+	let mut uids = session.search(&criteria).await?;
+	let failed = {
+		let (name, folder) = (mailbox.name.clone(), rule.folder.clone());
+		blocking(app, move |app| {
+			Ok(app.state.mail_failed(&name, &folder, uidvalidity)?)
+		})
+		.await?
+	};
+	let older: Vec<u32> = failed
+		.into_iter()
+		.filter(|uid| !uids.contains(uid))
+		.collect();
+	for uids_asked in older.chunks(imap::UIDS_PER_COMMAND) {
+		let whatever_the_age = Criteria {
+			since: None,
+			uids: uids_asked.to_vec(),
+			..criteria.clone()
+		};
+		uids.extend(session.search(&whatever_the_age).await?);
+	}
 	if uids.is_empty() {
 		return Ok(());
 	}
+	let takes = rule.takes();
 	let handled = {
 		let (name, folder, found) = (mailbox.name.clone(), rule.folder.clone(), uids.clone());
+		let takes = takes.clone();
 		blocking(app, move |app| {
 			Ok(app
 				.state
-				.mail_handled(&name, &folder, uidvalidity, &found)?)
+				.mail_handled(&name, &folder, uidvalidity, &takes, &found)?)
 		})
 		.await?
 	};
@@ -150,6 +173,7 @@ async fn sync_rule(
 			files: 0,
 			detail: None,
 			error: None,
+			takes: takes.clone(),
 		};
 		if meta.size > MAX_MAIL_BYTES {
 			row.detail = Some(format!("larger than {} MB", MAX_MAIL_BYTES / 1024 / 1024));
@@ -168,11 +192,11 @@ async fn sync_rule(
 		row.subject = parsed.subject.clone();
 		if let Some(message_id) = parsed.message_id.clone() {
 			let siblings = mailbox.siblings.clone();
-			let seen = blocking(app, move |app| {
-				Ok(app.state.mail_message_handled(&message_id, &siblings)?)
+			let taken = blocking(app, move |app| {
+				Ok(app.state.mail_message_taken(&message_id, &siblings)?)
 			})
 			.await?;
-			if seen {
+			if taken {
 				row.detail = Some("already taken from another folder".into());
 				report.skipped += 1;
 				record(app, row).await?;
@@ -220,6 +244,9 @@ async fn sync_rule(
 				row.status = MailStatus::Failed;
 				row.error = Some(error.to_string());
 				report.failed += 1;
+				report
+					.errors
+					.push(format!("{} UID {}: {error}", rule.folder, meta.uid));
 				record(app, row).await?;
 				continue;
 			}
@@ -278,11 +305,11 @@ pub fn view(app: &App) -> Result<MailView> {
 	Ok(MailView { processed })
 }
 
-/// Forgets a handled mail and runs its mailbox, which takes the mail again if the folder
-/// still matches it.
+/// Runs the mailbox of a handled mail again, which takes the mail if a rule still matches it,
+/// however old it is by now.
 pub fn reprocess(app: &App, id: i64) -> Result<ProcessedMail> {
 	let gone = || Error::NotFound(format!("processed mail {id}"));
-	let mail = app.state.mail_forget(id)?.ok_or_else(gone)?;
+	let mail = app.state.mail_retry(id)?.ok_or_else(gone)?;
 	if let Some(connectors) = app.connectors() {
 		connectors.wake(&mail.account);
 	}

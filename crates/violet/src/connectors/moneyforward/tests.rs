@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use axum::extract::{Form, Path, Query, State};
@@ -81,6 +82,7 @@ struct Site {
 	/// Of an application: its name at the ID site and its session cookie.
 	client: &'static str,
 	session: &'static str,
+	notice: Arc<AtomicBool>,
 }
 
 type Fields = HashMap<String, String>;
@@ -265,7 +267,12 @@ async fn payslips(State(site): State<Site>, headers: HeaderMap) -> Answer {
 }
 
 async fn bonus_slips(State(site): State<Site>, headers: HeaderMap) -> Answer {
-	guarded(&site, &headers, Html(BONUS_SLIPS_PAGE))
+	let page = if site.notice.load(Ordering::SeqCst) {
+		"<html><body>ただいまメンテナンス中です</body></html>"
+	} else {
+		BONUS_SLIPS_PAGE
+	};
+	guarded(&site, &headers, Html(page))
 }
 
 async fn withholding_slips(State(site): State<Site>, headers: HeaderMap) -> Answer {
@@ -339,6 +346,8 @@ fn application(site: Site) -> Router {
 
 struct Fake {
 	hosts: Hosts,
+	/// The bonus slip page answers with a notice instead of its list.
+	notice: Arc<AtomicBool>,
 	counts: Arc<Mutex<Counts>>,
 }
 
@@ -355,7 +364,9 @@ impl Fake {
 			tax_adjustment: at(2),
 		};
 		let counts = Arc::new(Mutex::new(Counts::default()));
+		let notice = Arc::new(AtomicBool::new(false));
 		let site = |client, session| Site {
+			notice: notice.clone(),
 			counts: counts.clone(),
 			hosts: hosts.clone(),
 			client,
@@ -369,7 +380,11 @@ impl Fake {
 		for (listener, router) in listeners.into_iter().zip(routers) {
 			tokio::spawn(async move { serve(listener, router).await.unwrap() });
 		}
-		Self { hosts, counts }
+		Self {
+			hosts,
+			notice,
+			counts,
+		}
 	}
 
 	fn connector(&self, options: &str) -> MoneyForward {
@@ -545,6 +560,24 @@ async fn every_slip_is_listed_through_the_account_selector() {
 		(2, 1, 2),
 		"the sessions are kept for the run"
 	);
+}
+
+#[tokio::test]
+async fn a_page_without_slips_is_told_apart_from_one_the_options_emptied() {
+	let fake = Fake::start().await;
+	let mut connector = fake.signed_in(r#"{"since": "2026-10-01"}"#).await;
+	assert_eq!(connector.list().await.unwrap().len(), 1);
+	assert_eq!(connector.missing(), []);
+
+	fake.notice.store(true, Ordering::SeqCst);
+	assert_eq!(connector.list().await.unwrap().len(), 1);
+	let missing = connector.missing();
+	assert_eq!(missing, [Documents::BonusSlips.sort()]);
+	assert!("bonus:Qk9O".starts_with(missing[0].prefix));
+
+	fake.notice.store(false, Ordering::SeqCst);
+	connector.list().await.unwrap();
+	assert_eq!(connector.missing(), []);
 }
 
 #[tokio::test]

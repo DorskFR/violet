@@ -199,7 +199,8 @@ ods, odp, eml (also a file without extension that starts with mail headers), txt
 tsv, vcf, ics, rtf, json and html. Anything else fails its job with `unsupported format .<ext>`
 and stays in `inbox/`, as does an image that does not decode and a file whose analysis puts no
 page with text in a document even after a retry; failed jobs are listed in `status.failed` and
-tried again when the file changes or the process restarts. A file during which the process died
+tried again when the file changes or the process restarts. A job whose model or database is away
+stays `pending` instead and is tried again after a minute, then twice as long each time, up to half an hour. A file during which the process died
 three times in a row fails and is not tried again by itself; `violet ingest <file>` still does. A page without text is shown to the
 model as a photo (`doc_type` `photo`, a description as summary). A PDF page whose text layer is
 garbled (symbols inside words, words without vowels, Latin text where a CJK document should

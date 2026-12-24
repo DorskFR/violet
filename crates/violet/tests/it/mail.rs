@@ -200,6 +200,43 @@ Content-Transfer-Encoding: base64
 }
 
 #[test]
+fn an_inline_document_is_taken_and_inline_images_are_not() {
+	let part = |kind: &str, name: &str| {
+		format!(
+			"--b
+Content-Type: {kind}; name=\"{name}\"
+Content-Disposition: inline; filename=\"{name}\"
+Content-Transfer-Encoding: base64
+
+{}
+",
+			base64(&[9u8; 30_000])
+		)
+	};
+	let raw = crlf(&format!(
+		"Message-ID: <bill@x>
+From: billing@example.com
+Subject: Bill
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary=\"b\"
+
+--b
+Content-Type: text/plain
+
+See the bill.
+{}{}{}--b--
+",
+		part("application/pdf", "bill.pdf"),
+		part("image/png", "chart.png"),
+		part("application/octet-stream", "banner.jpg"),
+	));
+	let parsed = mime::pick(&raw, &rule("{}"));
+	let names: Vec<&str> = parsed.files.iter().map(|file| file.name.as_str()).collect();
+	assert_eq!(names, ["bill.pdf"]);
+	assert_eq!(parsed.left_out, ["chart.png: inline", "banner.jpg: inline"]);
+}
+
+#[test]
 fn encoded_file_names_are_decoded() {
 	let raw = crlf(
 		"From: =?UTF-8?B?44GU5rOo5paH44GC44KK44GM44Go44GG44GU44GW44GE44G+44GZ?= <shop@example.jp>
@@ -536,6 +573,118 @@ async fn an_html_receipt_is_filed_as_its_mail() {
 }
 
 #[tokio::test]
+async fn a_mail_whose_files_could_not_be_saved_is_taken_by_a_later_run() {
+	let harness = Harness::new(Models::default());
+	let fake = server().await;
+	let raw = invoice_mail(
+		"inv-1@gas.example",
+		"billing@gas.example",
+		&text_pdf(&["a"]),
+	);
+	fake.add("INBOX", today(), &raw);
+	let home = mailbox(fake.port, "{}");
+	let inbox = harness.app.library.inbox();
+
+	std::fs::remove_dir_all(&inbox).unwrap();
+	for _ in 0..2 {
+		let failed = sync(&harness, &home).await;
+		assert_eq!((failed.mails, failed.failed, failed.ingested), (1, 1, 0));
+		assert_eq!(failed.errors.len(), 1, "the run is no success: {failed:?}");
+	}
+	assert!(fake.flags("INBOX")[0].1.is_empty());
+	assert_eq!(mail::view(&harness.app).unwrap().processed.len(), 1);
+
+	std::fs::create_dir_all(&inbox).unwrap();
+	let saved = sync(&harness, &home).await;
+	assert_eq!((saved.ingested, saved.failed), (1, 0));
+	assert!(saved.errors.is_empty(), "{saved:?}");
+	assert_eq!(harness.inbox(), ["invoice.pdf"]);
+	assert_eq!(sync(&harness, &home).await, Report::default());
+}
+
+#[tokio::test]
+async fn only_the_mail_asked_for_is_fetched_again_however_old_it_is() {
+	let harness = Harness::new(Models::default());
+	let fake = server().await;
+	let pdf = text_pdf(&["a"]);
+	let long_ago = today() - Duration::days(68);
+	for n in 0..3 {
+		let raw = invoice_mail(&format!("old-{n}@gas.example"), "billing@gas.example", &pdf);
+		fake.add("INBOX", long_ago, &raw);
+	}
+	let mut home = mailbox(
+		fake.port,
+		r#"{"max_age_days": 90, "filename_exclude": ["*"]}"#,
+	);
+	assert_eq!(sync(&harness, &home).await.skipped, 3);
+	home.rules = vec![rule("{}")];
+	assert_eq!(sync(&harness, &home).await, Report::default(), "too old");
+
+	let processed = mail::view(&harness.app).unwrap().processed;
+	let asked = processed.iter().find(|mail| mail.uid == 2).unwrap();
+	mail::reprocess(&harness.app, asked.id).unwrap();
+	home.rules[0].from = Some("somebody else".into());
+	assert_eq!(sync(&harness, &home).await, Report::default(), "no match");
+	home.rules = vec![rule("{}")];
+	let again = sync(&harness, &home).await;
+	assert_eq!((again.mails, again.ingested), (1, 1));
+	let marked: Vec<bool> = fake
+		.flags("INBOX")
+		.iter()
+		.map(|(_, flags)| !flags.is_empty())
+		.collect();
+	assert_eq!(marked, [false, true, false]);
+	assert_eq!(sync(&harness, &home).await, Report::default());
+}
+
+#[tokio::test]
+async fn a_mail_one_rule_leaves_is_still_there_for_the_others() {
+	let harness = Harness::new(Models::default());
+	let fake = server().await;
+	let receipt = |n: u32| html_mail(&format!("order-{n}@shop.example"), "shop@example.com");
+	fake.add("INBOX", today(), &receipt(1));
+
+	let mut home = mailbox(fake.port, r#"{"max_age_days": 30}"#);
+	home.siblings = vec!["home".into(), "work".into()];
+	assert_eq!(sync(&harness, &home).await.skipped, 1);
+	home.rules.push(rule(r#"{"filename_include": ["*.pdf"]}"#));
+	assert_eq!(sync(&harness, &home).await.skipped, 1);
+	let fetches = fake.count("UID FETCH");
+	assert_eq!(sync(&harness, &home).await, Report::default());
+	assert_eq!(
+		fake.count("UID FETCH"),
+		fetches,
+		"a mail every rule left is not read again"
+	);
+
+	home.rules.push(rule(r#"{"from": "shop", "scope": "eml"}"#));
+	assert_eq!(sync(&harness, &home).await.ingested, 1, "another rule");
+	assert_eq!(harness.inbox(), ["Your order 123.eml"]);
+	assert_eq!(sync(&harness, &home).await, Report::default());
+
+	fake.add("INBOX", today(), &receipt(2));
+	home.rules.truncate(1);
+	assert_eq!(sync(&harness, &home).await.skipped, 1);
+	fake.add_folder("Shop");
+	fake.add("Shop", today(), &receipt(2));
+	home.rules[0] = rule(r#"{"folder": "Shop", "scope": "eml"}"#);
+	assert_eq!(sync(&harness, &home).await.ingested, 1, "another folder");
+
+	fake.add("INBOX", today(), &receipt(3));
+	home.rules[0] = rule("{}");
+	assert_eq!(sync(&harness, &home).await.skipped, 1);
+	let mut work = mailbox(fake.port, r#"{"scope": "eml"}"#);
+	work.name = "work".into();
+	work.siblings = home.siblings.clone();
+	let taken = sync(&harness, &work).await;
+	assert_eq!(
+		(taken.mails, taken.ingested, taken.skipped),
+		(2, 1, 1),
+		"another mailbox takes what none took, and only that"
+	);
+}
+
+#[tokio::test]
 async fn a_sync_stops_taking_mails_once_its_mailbox_changed() {
 	let harness = Harness::new(Models::default());
 	let fake = server().await;
@@ -760,7 +909,17 @@ async fn a_mailbox_is_added_as_a_connector_and_its_runs_are_syncs() {
 	let reprocess = format!("/api/mail/processed/{id}/reprocess");
 	let (status, body) = call(&harness, "POST", &reprocess, Value::Null).await;
 	assert_eq!((status, &body["id"]), (StatusCode::OK, &json!(id)));
-	let (status, _) = call(&harness, "POST", &reprocess, Value::Null).await;
+	let (_, body) = call(&harness, "GET", "/api/mail", Value::Null).await;
+	let waiting = body["processed"].as_array().unwrap();
+	let waiting = waiting.iter().find(|mail| mail["id"] == json!(id)).unwrap();
+	assert_eq!(waiting["error"], "waits to be fetched again");
+	let (status, _) = call(
+		&harness,
+		"POST",
+		"/api/mail/processed/999999/reprocess",
+		Value::Null,
+	)
+	.await;
 	assert_eq!(status, StatusCode::NOT_FOUND);
 	let (status, _) = call(
 		&harness,
@@ -825,6 +984,7 @@ async fn a_connector_named_like_an_old_account_takes_none_of_its_mail_again() {
 				files: 1,
 				detail: None,
 				error: None,
+				takes: String::new(),
 			},
 			&[],
 		)
@@ -1047,6 +1207,7 @@ async fn each_user_sees_and_touches_only_the_mailboxes_and_mails_of_their_librar
 					files: 1,
 					detail: None,
 					error: None,
+					takes: String::new(),
 				},
 				&[],
 			)

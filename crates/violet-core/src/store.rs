@@ -18,7 +18,8 @@ use crate::Error;
 pub const STATE_FILE: &str = ".state.sqlite";
 
 /// `{id}` is the type of a key the database counts up.
-const MIGRATIONS: &[&str] = &["
+const MIGRATIONS: &[&str] = &[
+	"
 	CREATE TABLE sessions (
 		hash TEXT PRIMARY KEY,
 		account TEXT NOT NULL,
@@ -116,7 +117,13 @@ const MIGRATIONS: &[&str] = &["
 		counts TEXT NOT NULL,
 		at BIGINT NOT NULL
 	);
-"];
+",
+	"
+	ALTER TABLE mail_processed ADD COLUMN skipped_by TEXT;
+	ALTER TABLE jobs ADD COLUMN retries BIGINT NOT NULL DEFAULT 0;
+	ALTER TABLE jobs ADD COLUMN retry_at BIGINT;
+",
+];
 
 /// Any two servers on one database take the same lock before they look at the schema.
 const SCHEMA_LOCK: i64 = 0x76_69_6f_6c_65_74;
