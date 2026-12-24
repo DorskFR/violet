@@ -890,7 +890,7 @@ mod tests {
 			.unwrap();
 		assert_eq!(
 			state.mail_open("home").unwrap(),
-			[this.clone()],
+			std::slice::from_ref(&this),
 			"failed later"
 		);
 		state
