@@ -120,11 +120,11 @@ describe('MockConnectors', () => {
 	it('shows the mails of the mailboxes a user sees and forgets one', () => {
 		const mock = new MockConnectors(() => Date.UTC(2026, 10, 19));
 		const [alex, sam] = [me('alex', 'admin'), me('sam', 'member')];
-		expect(mock.mail(alex).processed.map((m) => m.id)).toEqual([1, 2]);
+		expect(mock.mail(alex).processed.map((m) => m.id)).toEqual([1, 2, 3]);
 		expect(mock.mail(sam).processed).toEqual([]);
 		expect(() => mock.reprocess(2, sam)).toThrow('not found');
 		expect(mock.reprocess(2, alex).status).toBe('skipped');
-		expect(mock.mail().processed.map((m) => m.id)).toEqual([1]);
+		expect(mock.mail().processed.map((m) => m.id)).toEqual([1, 3]);
 		expect(mock.status().connectors[2]?.counts.skipped).toBe(0);
 	});
 });
