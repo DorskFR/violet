@@ -43,3 +43,6 @@ lopdf = "0.47"
 p256 = { version = "0.14", default-features = false, features = ["ecdsa"] }
 tempfile.workspace = true
 tower = { version = "0.5", features = ["util"] }
+ts-rs.workspace = true
+violet-core = { workspace = true, features = ["ts"] }
+violet-model = { workspace = true, features = ["ts"] }

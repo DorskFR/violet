@@ -8,6 +8,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# TypeScript declarations of the API types, for the test in violet that writes them.
+ts = ["dep:ts-rs"]
+
 [dependencies]
 violet-core.workspace = true
 base64.workspace = true
@@ -17,6 +21,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+ts-rs = { workspace = true, optional = true }
 
 [dev-dependencies]
 axum = "0.8"

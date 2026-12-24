@@ -46,6 +46,7 @@ pub struct Query {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Hit {
 	pub id: Uuid,
 	/// Relative to `library/`.
@@ -60,31 +61,38 @@ pub struct Hit {
 	pub amount_minor: Option<i64>,
 	pub currency: Option<String>,
 	pub pages: u32,
-	/// Matching text with the terms wrapped in `<mark>`; HTML-escaped otherwise.
+	/// Matching text with the terms wrapped in `<mark>`; HTML-escaped otherwise. The UI
+	/// renders it through `parseSnippet`, never as raw HTML.
 	pub snippet: Option<String>,
 }
 
 /// One side of a pair of near-duplicates, with what tells it apart from the other.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct DuplicateCopy {
 	#[serde(flatten)]
 	pub hit: Hit,
 	#[serde(with = "time::serde::rfc3339")]
+	#[cfg_attr(feature = "ts", ts(type = "string"))]
 	pub created_at: OffsetDateTime,
 	pub sha256: String,
 	pub sources: Vec<SourceSummary>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct SourceSummary {
 	pub original_name: String,
 	#[serde(skip_serializing_if = "Option::is_none")]
+	#[cfg_attr(feature = "ts", ts(optional))]
 	pub mail: Option<MailSummary>,
 	#[serde(skip_serializing_if = "Option::is_none")]
+	#[cfg_attr(feature = "ts", ts(optional))]
 	pub connector: Option<ConnectorSummary>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ConnectorSummary {
 	pub name: String,
 	pub kind: String,
@@ -93,6 +101,7 @@ pub struct ConnectorSummary {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct MailSummary {
 	pub account: String,
 	pub subject: Option<String>,
@@ -128,6 +137,7 @@ impl DuplicateCopy {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct SearchResult {
 	pub total: u64,
 	pub hits: Vec<Hit>,
@@ -136,12 +146,14 @@ pub struct SearchResult {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Facet {
 	pub value: String,
 	pub count: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Facets {
 	pub areas: Vec<Facet>,
 	pub doc_types: Vec<Facet>,
@@ -704,6 +716,7 @@ impl Index {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "ProcessedMailStatus"))]
 pub enum MailStatus {
 	/// Its files were written to the inbox.
 	Ingested,
@@ -748,6 +761,7 @@ pub struct MailRecord {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ProcessedMail {
 	pub id: i64,
 	pub account: String,
@@ -763,6 +777,7 @@ pub struct ProcessedMail {
 	pub detail: Option<String>,
 	pub error: Option<String>,
 	#[serde(with = "time::serde::rfc3339")]
+	#[cfg_attr(feature = "ts", ts(type = "string"))]
 	pub processed_at: OffsetDateTime,
 }
 
@@ -1012,6 +1027,7 @@ impl Index {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum ConnectorItemStatus {
 	Ingested,
 	Skipped,
@@ -1050,6 +1066,7 @@ pub struct ConnectorItemRecord {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ConnectorItem {
 	pub id: i64,
 	pub connector: String,
@@ -1061,6 +1078,7 @@ pub struct ConnectorItem {
 	pub detail: Option<String>,
 	pub error: Option<String>,
 	#[serde(with = "time::serde::rfc3339")]
+	#[cfg_attr(feature = "ts", ts(type = "string"))]
 	pub fetched_at: OffsetDateTime,
 }
 

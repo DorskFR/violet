@@ -35,28 +35,37 @@ const LATEST: [&str; 8] = [
 
 /// The filters read from `q`, as applied to the search.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Understood {
 	#[serde(skip_serializing_if = "Option::is_none")]
+	#[cfg_attr(feature = "ts", ts(optional))]
 	pub from: Option<String>,
 	#[serde(skip_serializing_if = "Option::is_none")]
+	#[cfg_attr(feature = "ts", ts(optional))]
 	pub to: Option<String>,
 	/// 1 to 12, in any year.
 	#[serde(skip_serializing_if = "Option::is_none")]
+	#[cfg_attr(feature = "ts", ts(optional))]
 	pub month: Option<u32>,
 	#[serde(skip_serializing_if = "Option::is_none")]
+	#[cfg_attr(feature = "ts", ts(optional))]
 	pub min: Option<i64>,
 	#[serde(skip_serializing_if = "Option::is_none")]
+	#[cfg_attr(feature = "ts", ts(optional))]
 	pub max: Option<i64>,
 	#[serde(skip_serializing_if = "Option::is_none")]
+	#[cfg_attr(feature = "ts", ts(optional))]
 	pub currency: Option<String>,
 	/// Newest first.
 	#[serde(skip_serializing_if = "std::ops::Not::not")]
+	#[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
 	pub latest: bool,
 	/// The parts of `q` read as these filters, as typed, in order.
 	pub terms: Vec<UnderstoodTerm>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct UnderstoodTerm {
 	pub text: String,
 	pub kind: TermKind,
@@ -64,6 +73,7 @@ pub struct UnderstoodTerm {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum TermKind {
 	Date,
 	Amount,

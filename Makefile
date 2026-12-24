@@ -21,7 +21,7 @@ test:
 	$(LOCK) cargo test --workspace
 	cd web && npm test
 
-gate:  ## Lint and test, as the push hook does. Skipped when this exact tree already passed
+gate:  ## Lint and test, as CI does. Skipped when this exact tree already passed
 	@$$(command -v gate-once && echo --) make --no-print-directory gate/all
 
 gate/all: lint test

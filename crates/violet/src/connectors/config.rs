@@ -37,11 +37,15 @@ impl fmt::Debug for ConnectorConfig {
 	}
 }
 
-/// What the settings send to add a connector or to replace what one is.
+/// What the settings send to add a connector or to replace what one is. `name` and `kind` are
+/// set once, when it is added.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ConnectorInput {
+	#[cfg_attr(test, ts(optional))]
 	pub name: Option<String>,
+	#[cfg_attr(test, ts(optional))]
 	pub kind: Option<String>,
 	pub username: String,
 	/// Kept as it is when an edit sends none or an empty one.
@@ -55,6 +59,7 @@ pub struct ConnectorInput {
 	#[serde(default)]
 	pub tags: Vec<String>,
 	#[serde(default)]
+	#[cfg_attr(test, ts(type = "Record<string, unknown>"))]
 	pub options: Option<serde_json::Value>,
 }
 

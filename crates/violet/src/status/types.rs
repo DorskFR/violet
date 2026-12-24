@@ -4,6 +4,7 @@ use violet_core::Job;
 use crate::app::ModelStatus;
 
 #[derive(Debug, Clone, Default, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct JobCounts {
 	pub pending: u64,
 	pub running: u64,
@@ -12,6 +13,7 @@ pub struct JobCounts {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Status {
 	pub version: &'static str,
 	/// Files waiting in `inbox/`.

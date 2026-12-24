@@ -5,8 +5,9 @@ use time::OffsetDateTime;
 use crate::auth::{LoginMode, Role, Scope, Via};
 
 #[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Me {
-	/// The CSRF token of the session the request was signed in with.
+	/// The CSRF token of the session the request was signed in with; none without a session.
 	pub(crate) csrf: Option<String>,
 	pub(crate) name: Option<String>,
 	pub(crate) role: Role,
@@ -14,13 +15,15 @@ pub struct Me {
 	pub(crate) via: Via,
 	/// The areas of the documents of this user's library.
 	pub(crate) areas: Vec<String>,
-	/// Whether the library has a users file.
+	/// Whether the library has a users file; without one every request runs as the implicit
+	/// admin, whose `name` is none.
 	pub(crate) users: bool,
 	pub(crate) password: bool,
 	pub(crate) passkeys: Vec<String>,
 }
 
 #[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub(crate) struct AuthState {
 	pub(crate) mode: LoginMode,
 	/// Whether no account has a credential yet, so the first admin can be created.
@@ -30,6 +33,7 @@ pub(crate) struct AuthState {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub(crate) struct Credentials {
 	pub(crate) name: String,
 	pub(crate) password: String,
@@ -37,14 +41,17 @@ pub(crate) struct Credentials {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub(crate) struct Named {
 	pub(crate) name: String,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub(crate) struct MaybeNamed {
 	#[serde(default)]
+	#[cfg_attr(test, ts(optional))]
 	pub(crate) name: Option<String>,
 }
 
@@ -59,13 +66,16 @@ impl MaybeNamed {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub(crate) struct Finish {
 	pub(crate) ceremony: String,
+	#[cfg_attr(test, ts(type = "unknown"))]
 	pub(crate) credential: Value,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub(crate) struct SetUp {
 	pub(crate) name: String,
 	pub(crate) token: String,
@@ -73,50 +83,63 @@ pub(crate) struct SetUp {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub(crate) struct SetUpFinish {
 	pub(crate) ceremony: String,
+	#[cfg_attr(test, ts(type = "unknown"))]
 	pub(crate) credential: Value,
 	pub(crate) token: String,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub(crate) struct AddFinish {
 	pub(crate) ceremony: String,
+	#[cfg_attr(test, ts(type = "unknown"))]
 	pub(crate) credential: Value,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub(crate) struct PasswordChange {
 	#[serde(default)]
+	#[cfg_attr(test, ts(optional))]
 	pub(crate) current: Option<String>,
 	pub(crate) password: String,
 }
 
 #[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "Session"))]
 pub(crate) struct SessionView {
 	pub(crate) id: String,
 	pub(crate) label: String,
 	#[serde(with = "time::serde::rfc3339")]
+	#[cfg_attr(test, ts(type = "string"))]
 	pub(crate) created: OffsetDateTime,
 	#[serde(with = "time::serde::rfc3339")]
+	#[cfg_attr(test, ts(type = "string"))]
 	pub(crate) last_seen: OffsetDateTime,
 	/// When it ends if it stays idle.
 	#[serde(with = "time::serde::rfc3339")]
+	#[cfg_attr(test, ts(type = "string"))]
 	pub(crate) expires: OffsetDateTime,
+	#[cfg_attr(test, ts(type = "\"password\" | \"passkey\""))]
 	pub(crate) credential: &'static str,
 	pub(crate) current: bool,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub(crate) struct InviteToken {
 	pub(crate) token: String,
 }
 
 /// Who an invite link is for.
 #[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub(crate) struct Invited {
 	pub(crate) name: String,
 	pub(crate) role: Role,

@@ -71,7 +71,7 @@ export function readSettings(raw: string | null): ScanSettings | null {
 export function chooseSettings(
 	caps: ScanCapabilities,
 	last: Partial<Pick<ScanSettings, 'resolution' | 'mode' | 'source'>> | null,
-): { resolution: number; mode: ScanMode | null; source: string | null } {
+): { resolution: number | null; mode: ScanMode | null; source: string | null } {
 	const resolution =
 		last?.resolution != null && caps.resolutions.includes(last.resolution)
 			? last.resolution

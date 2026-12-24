@@ -100,5 +100,9 @@ describe('settings', () => {
 			source: null,
 		});
 		expect(chooseSettings({ ...caps, modes: [] }, { mode: 'color' }).mode).toBeNull();
+		expect(
+			chooseSettings({ ...caps, resolutions: [], resolution: null }, { resolution: 300 })
+				.resolution,
+		).toBeNull();
 	});
 });

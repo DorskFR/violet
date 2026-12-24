@@ -10,6 +10,7 @@ pub struct JobQueue<'a> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum JobKind {
 	/// `key` is the inbox file's sha256, `payload` `{"path": "<inbox-relative>"}`.
 	Ingest,
@@ -17,6 +18,7 @@ pub enum JobKind {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum JobState {
 	Pending,
 	Running,
@@ -25,15 +27,18 @@ pub enum JobState {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Job {
 	pub id: i64,
 	pub kind: JobKind,
 	pub key: String,
+	#[cfg_attr(feature = "ts", ts(type = "{ path?: string, [key: string]: unknown }"))]
 	pub payload: serde_json::Value,
 	pub state: JobState,
 	pub attempts: u32,
 	pub error: Option<String>,
 	#[serde(with = "time::serde::rfc3339")]
+	#[cfg_attr(feature = "ts", ts(type = "string"))]
 	pub updated_at: OffsetDateTime,
 }
 

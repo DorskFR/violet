@@ -8,6 +8,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# TypeScript declarations of the API types, for the test in violet that writes them.
+ts = ["dep:ts-rs"]
+
 [dependencies]
 rusqlite = { version = "0.43", features = ["bundled"] }
 serde.workspace = true
@@ -15,6 +19,7 @@ serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 time.workspace = true
+ts-rs = { workspace = true, optional = true }
 uuid.workspace = true
 
 [dev-dependencies]
