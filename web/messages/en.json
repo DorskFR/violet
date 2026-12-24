@@ -901,6 +901,7 @@
 	"inbox_mail_unknown_sender": "Unknown sender",
 	"inbox_mail_files": "{count} files",
 	"inbox_mail_retry": "Retry",
+	"inbox_mail_next_try": "Next try",
 	"error_not_found_title": "There is nothing at this address",
 	"error_server_title": "Something went wrong on our side",
 	"error_not_found_description": "The link may be old, or the document may have been moved. Your library is not affected.",

@@ -103,8 +103,10 @@ of one record again, which takes the mail if a rule still matches it, however ol
 the case for skipped and failed mails (they are never marked) but not for a mail the action
 already marked, whose record is forgotten.
 
-A mail whose files could not be saved is recorded as failed, the run ends with its error and is
-repeated with a growing delay, and every run tries the mail again until it is taken.
+A mail whose files could not be saved is recorded as failed and the run ends with its error.
+It is tried again after 10 minutes, then an hour, 6 hours and from then on once a day, until it is
+taken; runs before that leave it alone and take the other mails. The status page shows the next
+try, and Retry makes it at once.
 
 Removing a mailbox keeps its records in its library, as for any connector: adding it again
 under its name takes nothing twice.

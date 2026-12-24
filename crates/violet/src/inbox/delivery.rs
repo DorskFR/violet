@@ -138,6 +138,7 @@ mod tests {
 			detail: None,
 			error: None,
 			takes: String::new(),
+			at: time::OffsetDateTime::UNIX_EPOCH,
 		};
 		let files = names
 			.iter()

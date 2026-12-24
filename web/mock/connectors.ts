@@ -265,8 +265,14 @@ export class MockConnectors {
 			detail,
 			error: null,
 			processed_at: at(-id),
+			retry_at: null,
 		});
 		this.mails = [
+			{
+				...mail(3, 'Your December invoice', 'Tokyo Gas <billing@gas.example>', 'failed', null),
+				error: 'cannot write invoice.pdf to the inbox: No space left on device',
+				retry_at: at(5),
+			},
 			mail(1, 'Your November invoice', 'Tokyo Gas <billing@gas.example>', 'ingested', null),
 			mail(2, 'Your order 123', 'shop@example.com', 'skipped', 'no attachment'),
 		];

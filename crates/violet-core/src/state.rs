@@ -67,6 +67,8 @@ pub struct MailRecord {
 	/// What the rule that looked at it takes, on one line: a skipped mail is held back from
 	/// rules that take the same, and from no other.
 	pub takes: String,
+	/// When the run looked at it, which the wait before the next try counts from.
+	pub at: OffsetDateTime,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -88,6 +90,10 @@ pub struct ProcessedMail {
 	#[serde(with = "time::serde::rfc3339")]
 	#[cfg_attr(feature = "ts", ts(type = "string"))]
 	pub processed_at: OffsetDateTime,
+	/// From when on a failed mail is tried again.
+	#[serde(with = "time::serde::rfc3339::option")]
+	#[cfg_attr(feature = "ts", ts(type = "string | null"))]
+	pub retry_at: Option<OffsetDateTime>,
 }
 
 /// What the pipeline records about an inbox file that came from a mail.
@@ -164,7 +170,10 @@ pub struct ConnectorHint {
 }
 
 const MAIL_COLUMNS: &str = "id, account, folder, uidvalidity, uid, message_id, sender, subject, \
-	received, status, files, detail, error, processed_at";
+	received, status, files, detail, error, processed_at, retry_at";
+/// How long a mail waits after its first, second … failure before it is fetched again, so that
+/// one which can never be taken is not downloaded at every run.
+const MAIL_WAITS: [i64; 4] = [10 * 60, 60 * 60, 6 * 60 * 60, 24 * 60 * 60];
 const WAITS: &str = "waits to be fetched again";
 const GONE: &str = "no rule finds it in the mailbox any more";
 const ITEM_COLUMNS: &str =
@@ -190,6 +199,7 @@ fn mail(row: &Row) -> crate::Result<ProcessedMail> {
 		detail: row.opt_text(11)?,
 		error: row.opt_text(12)?,
 		processed_at: at(row.int(13)?),
+		retry_at: row.opt_int(14)?.map(at),
 	})
 }
 
@@ -303,7 +313,8 @@ impl LibraryState {
 		self.store.write(|tx| {
 			let before = tx.first(
 				"DELETE FROM mail_processed WHERE library = ?1 AND account = ?2 AND folder = ?3
-				 AND uidvalidity = ?4 AND uid = ?5 RETURNING status, skipped_by, error",
+				 AND uidvalidity = ?4 AND uid = ?5 
+				 RETURNING status, skipped_by, error, failures, retry_at",
 				values![
 					&self.library,
 					&record.account,
@@ -325,11 +336,12 @@ impl LibraryState {
 			} else {
 				(record.status, record.error.clone())
 			};
+			let (failures, retry_at) = next_try(before.as_ref(), status, record)?;
 			let row = tx.first(
 				"INSERT INTO mail_processed (library, account, folder, uidvalidity, uid,
 				 message_id, sender, subject, received, status, files, detail, error, processed_at,
-				 skipped_by)
-				 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+				 skipped_by, failures, retry_at)
+				 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
 				 RETURNING id",
 				values![
 					&self.library,
@@ -346,7 +358,9 @@ impl LibraryState {
 					&record.detail,
 					error,
 					now(),
-					skipped_by
+					skipped_by,
+					failures,
+					retry_at
 				],
 			)?;
 			for (sha256, hint) in hints {
@@ -527,6 +541,25 @@ impl LibraryState {
 			.collect()
 	}
 
+	/// The failed mails of an account whose next try is not due at `now`.
+	pub fn mail_resting(
+		&self,
+		account: &str,
+		now: OffsetDateTime,
+	) -> crate::Result<HashSet<MailKey>> {
+		self.store
+			.read(|tx| {
+				tx.query(
+					"SELECT folder, uidvalidity, uid FROM mail_processed WHERE library = ?1
+					 AND account = ?2 AND status = 'failed' AND retry_at > ?3",
+					values![&self.library, account, now.unix_timestamp()],
+				)
+			})?
+			.iter()
+			.map(|row| Ok((row.text(0)?, row.u32(1)?, row.u32(2)?)))
+			.collect()
+	}
+
 	/// Ends a run in which every rule of the account did its search. Of the mails that were
 	/// `open` when it began, those it `skipped` are skipped ones now, and so are those that
 	/// still wait because no rule found them. The latter are held back from no rule.
@@ -545,7 +578,8 @@ impl LibraryState {
 				let key = values![&self.library, account, folder, *uidvalidity, *uid];
 				if skipped.contains(mail) {
 					tx.execute(
-						"UPDATE mail_processed SET status = 'skipped', error = NULL,
+						"UPDATE mail_processed SET status = 'skipped', error = NULL, retry_at = NULL,
+						 failures = 0,
 						 skipped_by = COALESCE(skipped_by, '')
 						 WHERE library = ?1 AND account = ?2 AND folder = ?3 AND uidvalidity = ?4
 						 AND uid = ?5 AND status = 'failed'",
@@ -555,7 +589,8 @@ impl LibraryState {
 					let mut values = key;
 					values.extend(values![WAITS, GONE]);
 					tx.execute(
-						"UPDATE mail_processed SET status = 'skipped', error = NULL, detail = ?7,
+						"UPDATE mail_processed SET status = 'skipped', error = NULL, retry_at = NULL,
+						 failures = 0, detail = ?7,
 						 skipped_by = COALESCE(skipped_by, '')
 						 WHERE library = ?1 AND account = ?2 AND folder = ?3 AND uidvalidity = ?4
 						 AND uid = ?5 AND status = 'failed' AND error = ?6",
@@ -579,7 +614,7 @@ impl LibraryState {
 		self.store.write(|tx| {
 			tx.execute(
 				"UPDATE mail_processed SET status = 'failed', skipped_by = NULL, detail = NULL,
-				 error = ?3 WHERE library = ?1 AND id = ?2",
+				 failures = 0, retry_at = NULL, error = ?3 WHERE library = ?1 AND id = ?2",
 				values![&self.library, id, WAITS],
 			)
 		})?;
@@ -828,6 +863,29 @@ fn skipped_by(before: Option<&Row>, record: &MailRecord) -> crate::Result<Option
 	Ok(Some(rules))
 }
 
+/// How often a mail failed by now and when it is tried again, given its row `before` (failures
+/// at 3, retry_at at 4). Two rules that fail in one run count once.
+fn next_try(
+	before: Option<&Row>,
+	status: MailStatus,
+	record: &MailRecord,
+) -> crate::Result<(i64, Option<i64>)> {
+	if status != MailStatus::Failed {
+		return Ok((0, None));
+	}
+	let (failures, retry_at) = match before {
+		Some(row) => (row.int(3)?, row.opt_int(4)?),
+		None => (0, None),
+	};
+	let at = record.at.unix_timestamp();
+	if record.status != MailStatus::Failed || retry_at.is_some_and(|due| due > at) {
+		return Ok((failures, retry_at));
+	}
+	let step = usize::try_from(failures).unwrap_or(usize::MAX);
+	let wait = MAIL_WAITS[step.min(MAIL_WAITS.len() - 1)];
+	Ok((failures + 1, Some(at + wait)))
+}
+
 fn inserted(row: Option<Row>) -> crate::Result<i64> {
 	row.ok_or_else(|| Error::Database("an insert returned no id".into()))?
 		.int(0)
@@ -852,7 +910,43 @@ mod tests {
 			detail: None,
 			error: None,
 			takes: "pdf".into(),
+			at: OffsetDateTime::UNIX_EPOCH,
 		}
+	}
+
+	#[test]
+	fn a_mail_that_keeps_failing_is_tried_less_and_less() {
+		let dir = tempfile::tempdir().unwrap();
+		let state = crate::store::testing::store(dir.path()).library("sam");
+		let key: MailKey = ("INBOX".into(), 7, 1);
+		let mut at = at(1_800_000_000);
+		let record = |status, at| {
+			let record = MailRecord {
+				at,
+				..mail(1, "a@example.com", status)
+			};
+			state.mail_record(&record, &[]).unwrap();
+		};
+		let resting = |at| state.mail_resting("home", at).unwrap().contains(&key);
+		let minute = time::Duration::MINUTE;
+		for minutes in [10, 60, 360, 1440, 1440] {
+			record(MailStatus::Failed, at);
+			record(MailStatus::Failed, at);
+			record(MailStatus::Skipped, at);
+			let due = at + minute * minutes;
+			assert!(resting(due - minute) && !resting(due), "{minutes} minutes");
+			let shown = &state.mail_processed(None, 1).unwrap()[0];
+			assert_eq!(shown.retry_at, Some(due));
+			at = due;
+		}
+		record(MailStatus::Failed, at);
+		let id = state.mail_processed(None, 1).unwrap()[0].id;
+		state.mail_retry(id).unwrap();
+		assert!(!resting(at), "asked for: at once");
+		record(MailStatus::Failed, at);
+		assert!(!resting(at + minute * 10), "and it starts over");
+		record(MailStatus::Ingested, at);
+		assert_eq!(state.mail_processed(None, 1).unwrap()[0].retry_at, None);
 	}
 
 	#[test]

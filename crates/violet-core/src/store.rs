@@ -120,6 +120,8 @@ const MIGRATIONS: &[&str] = &[
 ",
 	"
 	ALTER TABLE mail_processed ADD COLUMN skipped_by TEXT;
+	ALTER TABLE mail_processed ADD COLUMN failures BIGINT NOT NULL DEFAULT 0;
+	ALTER TABLE mail_processed ADD COLUMN retry_at BIGINT;
 	ALTER TABLE jobs ADD COLUMN retries BIGINT NOT NULL DEFAULT 0;
 	ALTER TABLE jobs ADD COLUMN retry_at BIGINT;
 ",

@@ -586,10 +586,26 @@ async fn a_mail_whose_files_could_not_be_saved_is_taken_by_a_later_run() {
 	let inbox = harness.app.library.inbox();
 
 	std::fs::remove_dir_all(&inbox).unwrap();
-	for _ in 0..2 {
+	let bodies = || {
+		let commands = fake.commands();
+		commands
+			.iter()
+			.filter(|c| c.contains("BODY.PEEK[]"))
+			.count()
+	};
+	for minutes in [10, 60, 6 * 60, 24 * 60] {
 		let failed = sync(&harness, &home).await;
 		assert_eq!((failed.mails, failed.failed, failed.ingested), (1, 1, 0));
 		assert_eq!(failed.errors.len(), 1, "the run is no success: {failed:?}");
+		let fetched = bodies();
+		harness.clock.advance(Duration::minutes(minutes - 1));
+		assert_eq!(
+			sync(&harness, &home).await,
+			Report::default(),
+			"a mail that waits neither fails the run nor delays the others"
+		);
+		assert_eq!(bodies(), fetched, "it is not downloaded again");
+		harness.clock.advance(Duration::minutes(1));
 	}
 	assert!(fake.flags("INBOX")[0].1.is_empty());
 	assert_eq!(mail::view(&harness.app).unwrap().processed.len(), 1);
@@ -1032,6 +1048,7 @@ async fn a_connector_named_like_an_old_account_takes_none_of_its_mail_again() {
 				detail: None,
 				error: None,
 				takes: String::new(),
+				at: OffsetDateTime::UNIX_EPOCH,
 			},
 			&[],
 		)
@@ -1255,6 +1272,7 @@ async fn each_user_sees_and_touches_only_the_mailboxes_and_mails_of_their_librar
 					detail: None,
 					error: None,
 					takes: String::new(),
+					at: OffsetDateTime::UNIX_EPOCH,
 				},
 				&[],
 			)

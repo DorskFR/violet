@@ -9,6 +9,7 @@ pub mod mime;
 pub mod reach;
 pub mod router;
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use serde::Serialize;
@@ -78,6 +79,8 @@ pub type Still<'a> = &'a (dyn Fn() -> bool + Send + Sync);
 struct Seen {
 	skipped: Vec<MailKey>,
 	failed: Vec<MailKey>,
+	/// Failed before, and not due again yet.
+	resting: HashSet<MailKey>,
 }
 
 /// Syncs one mailbox now: takes what its rules match and is not handled yet into the inbox.
@@ -88,7 +91,14 @@ pub async fn sync(app: &Arc<App>, mailbox: &Mailbox, still: Still<'_>) -> anyhow
 		blocking(app, move |app| Ok(app.state.mail_open(&name)?)).await?
 	};
 	let mut session = Session::connect(mailbox).await?;
-	let mut seen = Seen::default();
+	let mut seen = {
+		let (name, now) = (mailbox.name.clone(), app.now());
+		let resting = blocking(app, move |app| Ok(app.state.mail_resting(&name, now)?)).await?;
+		Seen {
+			resting,
+			..Seen::default()
+		}
+	};
 	let mut complete = true;
 	for rule in &mailbox.rules {
 		let synced = sync_rule(
@@ -158,7 +168,10 @@ async fn sync_rule(
 	};
 	let older: Vec<u32> = failed
 		.into_iter()
-		.filter(|uid| !uids.contains(uid))
+		.filter(|uid| {
+			let mail = (rule.folder.clone(), uidvalidity, *uid);
+			!uids.contains(uid) && !seen.resting.contains(&mail)
+		})
 		.collect();
 	for uids_asked in older.chunks(imap::UIDS_PER_COMMAND) {
 		let whatever_the_age = Criteria {
@@ -168,6 +181,10 @@ async fn sync_rule(
 		};
 		uids.extend(session.search(&whatever_the_age).await?);
 	}
+	uids.retain(|uid| {
+		let mail = (rule.folder.clone(), uidvalidity, *uid);
+		!seen.resting.contains(&mail)
+	});
 	if uids.is_empty() {
 		return Ok(());
 	}
@@ -207,6 +224,7 @@ async fn sync_rule(
 			detail: None,
 			error: None,
 			takes: takes.clone(),
+			at: app.now(),
 		};
 		if meta.size > MAX_MAIL_BYTES {
 			row.detail = Some(format!("larger than {} MB", MAX_MAIL_BYTES / 1024 / 1024));
