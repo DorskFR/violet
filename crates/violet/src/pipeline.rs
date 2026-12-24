@@ -140,7 +140,7 @@ fn start(app: &App, relative: &Path) -> Result<Start> {
 		.map(|name| name.to_string_lossy().into_owned())
 		.unwrap_or_default();
 	let index = app.index();
-	let uploader = index.uploader(&sha256)?;
+	let uploader = app.state.uploader(&sha256)?;
 	let known = index.find_by_sha256(&sha256)?;
 	let input = Input {
 		path,
@@ -820,8 +820,8 @@ fn apply(
 
 	let count = pages.len() as u32;
 	let at = app.now();
-	let mail = index.mail_hint(&input.sha256)?;
-	let connector = index.connector_hint(&input.sha256)?;
+	let mail = app.state.mail_hint(&input.sha256)?;
+	let connector = app.state.connector_hint(&input.sha256)?;
 	let mut change = change::Change::begin(app, &mut index)?;
 	for plan in plans {
 		let (bytes, ext) = match content {

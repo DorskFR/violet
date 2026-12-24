@@ -580,7 +580,7 @@ fn imap(name: &str, port: u16) -> Value {
 fn connectors(harness: &Harness) -> Arc<Connectors> {
 	let connectors = Connectors::open(
 		violet::connectors::kinds::builtin(),
-		&harness.app.library.connectors_path(),
+		harness.app.state.connectors(),
 		harness.app.clock(),
 	)
 	.unwrap();
@@ -810,7 +810,7 @@ async fn a_connector_named_like_an_old_account_takes_none_of_its_mail_again() {
 	);
 	harness
 		.app
-		.index()
+		.state
 		.mail_record(
 			&MailRecord {
 				account: "dosdane".into(),
@@ -901,7 +901,7 @@ async fn each_user_sees_and_touches_only_the_mailboxes_and_mails_of_their_librar
 			let library = api.library(user);
 			let connectors = Connectors::open(
 				violet::connectors::kinds::builtin(),
-				&library.library.connectors_path(),
+				library.state.connectors(),
 				library.clock(),
 			)
 			.unwrap();
@@ -972,10 +972,7 @@ async fn each_user_sees_and_touches_only_the_mailboxes_and_mails_of_their_librar
 	let sha = hash::sha256(&pdf);
 	for user in ["alex", "sam"] {
 		let library = api.library(user);
-		assert_eq!(
-			library.index().uploader(&sha).unwrap().as_deref(),
-			Some(user)
-		);
+		assert_eq!(library.state.uploader(&sha).unwrap().as_deref(), Some(user));
 		assert!(
 			crate::common::names(&library.library.inbox()).contains(&"invoice.pdf".to_string())
 		);
@@ -1035,7 +1032,7 @@ async fn each_user_sees_and_touches_only_the_mailboxes_and_mails_of_their_librar
 
 	let earlier = |user: &str| {
 		api.library(user)
-			.index()
+			.state
 			.mail_record(
 				&MailRecord {
 					account: "dosdane".into(),
@@ -1083,7 +1080,7 @@ async fn a_member_learns_nothing_about_the_network_of_the_server() {
 		let library = api.library(user);
 		let connectors = Connectors::open(
 			violet::connectors::kinds::builtin(),
-			&library.library.connectors_path(),
+			library.state.connectors(),
 			library.clock(),
 		)
 		.unwrap();

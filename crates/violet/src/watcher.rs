@@ -9,9 +9,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 use notify::Watcher;
 use serde_json::json;
-use violet_core::{Job, JobKind, JobQueue, JobState, Library, hash};
+use violet_core::{Job, JobKind, JobState, Library, hash};
 
-use crate::app::blocking;
+use crate::app::{blocking, insist};
 use crate::pipeline::{self, Outcome};
 use crate::{App, Error, Result};
 
@@ -117,8 +117,7 @@ enum Queued {
 fn requeue(app: &App, relative: &Path, retry_failed: bool) -> Result<Queued> {
 	let sha256 = hash::sha256_file(&app.library.inbox().join(relative))?;
 	let payload = json!({ "path": relative });
-	let index = app.index();
-	let queue = JobQueue::new(index.connection())?;
+	let queue = app.state.jobs();
 	if (retry_failed && queue.enqueue(JobKind::Ingest, &sha256, &payload)?)
 		|| queue.reopen(JobKind::Ingest, &sha256, &payload)?
 	{
@@ -255,8 +254,7 @@ pub async fn watch(app: Arc<App>, settings: Settings) {
 /// Puts jobs that a dead process left running back in the queue, except one that keeps
 /// stopping the process.
 pub fn recover(app: &App) -> Result<usize> {
-	let index = app.index();
-	let (pending, given_up) = JobQueue::new(index.connection())?.recover()?;
+	let (pending, given_up) = app.state.jobs().recover()?;
 	if given_up > 0 {
 		tracing::error!(
 			given_up,
@@ -268,23 +266,18 @@ pub fn recover(app: &App) -> Result<usize> {
 
 /// Puts the job that runs back in the queue, for a stop on purpose.
 pub fn put_back(app: &App) -> Result<usize> {
-	let index = app.index();
-	Ok(JobQueue::new(index.connection())?.put_back()?)
+	Ok(app.state.jobs().put_back()?)
 }
 
 fn claim(app: &App) -> Result<Option<Job>> {
-	let index = app.index();
-	Ok(JobQueue::new(index.connection())?.claim()?)
+	Ok(app.state.jobs().claim()?)
 }
 
-fn finish(app: &App, job: &Job, result: &Result<Outcome>) -> Result<()> {
-	let index = app.index();
-	let queue = JobQueue::new(index.connection())?;
-	match result {
-		Ok(_) => queue.complete(job.id)?,
-		Err(error) => queue.fail(job.id, &error.to_string())?,
+fn finish(app: &App, id: i64, error: Option<&str>) -> violet_core::Result<()> {
+	match error {
+		None => app.state.jobs().complete(id),
+		Some(error) => app.state.jobs().fail(id, error),
 	}
-	Ok(())
 }
 
 /// Claims the oldest pending job and runs it to the end. `None` when the queue is empty.
@@ -306,11 +299,11 @@ pub async fn run_next(app: &Arc<App>) -> Result<Option<(Job, Result<Outcome>)>> 
 		Err(error) => tracing::error!(job = job.id, key = job.key, %error, "job failed"),
 	}
 	let finished = job.clone();
-	let recorded = match &result {
-		Ok(outcome) => Ok(outcome.clone()),
-		Err(error) => Err(Error::Internal(error.to_string())),
-	};
-	blocking(app, move |app| finish(app, &finished, &recorded)).await?;
+	let recorded = result.as_ref().err().map(ToString::to_string);
+	insist(app, move |app| {
+		finish(app, finished.id, recorded.as_deref())
+	})
+	.await?;
 	Ok(Some((job, result)))
 }
 
@@ -329,7 +322,14 @@ pub async fn work(app: Arc<App>) {
 		match run_next(&app).await {
 			Ok(Some(_)) => continue,
 			Ok(None) => {}
-			Err(error) => tracing::error!(%error, "worker"),
+			Err(error) => {
+				tracing::error!(%error, "worker");
+				// This is the only worker, so a job still marked running is one whose claim or
+				// end the database did not confirm.
+				if let Err(error) = insist(&app, |app| app.state.jobs().put_back()).await {
+					tracing::error!(%error, "the running job could not be put back in the queue");
+				}
+			}
 		}
 		tokio::select! {
 			() = app.wake_worker.notified() => {}

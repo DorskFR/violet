@@ -225,13 +225,8 @@ async fn a_file_that_keeps_stopping_the_process_is_left_alone_after_a_restart() 
 	let queued = || Scanner::default().scan(&harness.app, Duration::ZERO).queued;
 	assert_eq!(queued(), 1);
 	for crash in 1..=3 {
-		let index = harness.app.index();
-		let claimed = violet_core::JobQueue::new(index.connection())
-			.unwrap()
-			.claim()
-			.unwrap();
+		let claimed = harness.app.state.jobs().claim().unwrap();
 		assert!(claimed.is_some(), "crash {crash}");
-		drop(index);
 		assert_eq!(
 			watcher::recover(&harness.app).unwrap(),
 			usize::from(crash < 3)

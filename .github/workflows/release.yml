@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag to publish (e.g. v0.1.0)"
+        description: "Tag or commit to publish; only a pushed tag becomes latest"
         required: true
 
 permissions:
@@ -41,6 +41,6 @@ jobs:
           push: true
           tags: |
             ${{ steps.ver.outputs.image }}:${{ steps.ver.outputs.version }}
-            ${{ steps.ver.outputs.image }}:latest
+            ${{ github.event_name == 'push' && format('{0}:latest', steps.ver.outputs.image) || '' }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

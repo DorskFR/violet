@@ -1093,6 +1093,40 @@ async fn removing_a_user_keeps_their_library_for_when_they_are_added_again() {
 }
 
 #[tokio::test]
+async fn the_connectors_of_a_removed_user_whose_folder_is_gone_go_to_nobody_by_accident() {
+	let house = household(None).await;
+	let api = &house.api;
+	let alex = As::Token(&house.alex);
+	let kim = || json!({"name": "kim", "role": "member"});
+	let added = api.call("POST", "/api/users", kim(), alex).await;
+	assert_eq!(added.status, StatusCode::OK, "{:?}", added.json());
+	let mailbox = violet_core::ConnectorDefinition {
+		name: "mail".into(),
+		kind: "imap".into(),
+		owner: Some("kim".into()),
+		username: "kim@example.com".into(),
+		password: "hunter2".into(),
+		schedule: "every 10m".into(),
+		utc_offset: "+00:00".into(),
+		area: None,
+		tags: Vec::new(),
+		options: "{}".into(),
+	};
+	let kims = api.harness.server.tenant("kim").unwrap();
+	kims.state.connectors().create(&mailbox).unwrap();
+	let removed = api.call("DELETE", "/api/users/kim", json!({}), alex).await;
+	assert_eq!(removed.status, StatusCode::OK);
+	std::fs::remove_dir_all(api.harness.root().join("users/kim")).unwrap();
+
+	let refused = api.call("POST", "/api/users", kim(), alex).await;
+	assert_eq!(refused.status, StatusCode::CONFLICT);
+	assert_eq!(
+		api.ok("/api/users", alex).await["left_libraries"],
+		json!(["admin", "kim"])
+	);
+}
+
+#[tokio::test]
 async fn a_name_nobody_filed_anything_under_is_free_again() {
 	let house = household(None).await;
 	let api = &house.api;

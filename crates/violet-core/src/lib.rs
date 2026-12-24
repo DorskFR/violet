@@ -1,10 +1,12 @@
-//! The library on disk: folder layout, sidecars, file naming, the SQLite index, the journal and
-//! the job queue. Files and sidecars are the source of truth; the index is rebuilt from them.
+//! The library on disk: folder layout, sidecars, file naming, the SQLite index and the journal.
+//! Files and sidecars are the source of truth; the index is rebuilt from them. What cannot be
+//! rebuilt is in the [`Store`].
 
 pub mod clock;
 pub mod connectors;
 pub mod duplicates;
 pub mod hash;
+pub mod import;
 pub mod index;
 pub mod jobs;
 pub mod journal;
@@ -12,14 +14,16 @@ pub mod library;
 pub mod naming;
 pub mod sessions;
 pub mod sidecar;
+pub mod state;
+pub mod store;
 mod synonyms;
 
 pub use clock::{Clock, FakeClock, SystemClock};
 pub use connectors::{ConnectorAdded, ConnectorDefinition, ConnectorRun, ConnectorStore};
+pub use import::Imported;
 pub use index::{
-	ConnectorHint, ConnectorItem, ConnectorItemRecord, ConnectorItemStatus, ConnectorSummary,
-	DuplicateCopy, Facet, Facets, Hit, Index, MailHint, MailRecord, MailStatus, MailSummary,
-	ProcessedMail, Query, SearchResult, SourceSummary,
+	ConnectorSummary, DuplicateCopy, Facet, Facets, Hit, Index, MailSummary, Query, SearchResult,
+	SourceSummary,
 };
 pub use jobs::{Job, JobKind, JobQueue, JobState};
 pub use journal::{Action, Entry, Journal, Pending, Step};
@@ -28,6 +32,11 @@ pub use sessions::{Session, Sessions};
 pub use sidecar::{
 	ConnectorSource, DatePrecision, Fact, MailSource, PageText, Sidecar, Source, TextSource,
 };
+pub use state::{
+	ConnectorHint, ConnectorItem, ConnectorItemRecord, ConnectorItemStatus, LibraryState, MailHint,
+	MailRecord, MailStatus, ProcessedMail,
+};
+pub use store::{Database, Store};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -35,6 +44,11 @@ pub enum Error {
 	Io(#[from] std::io::Error),
 	#[error("sqlite: {0}")]
 	Sqlite(#[from] rusqlite::Error),
+	#[error("database: {0}")]
+	Database(String),
+	/// Another try may work.
+	#[error("the database does not answer: {0}")]
+	Unreachable(String),
 	#[error("json: {0}")]
 	Json(#[from] serde_json::Error),
 	#[error("not found: {0}")]

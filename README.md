@@ -49,7 +49,8 @@ Open http://localhost:8080. Filed documents appear within seconds per text page;
 
 | Variable | Default | Effect |
 |---|---|---|
-| `VIOLET_LIBRARY` | `/library` | Root: the users file and server settings, and `users/<name>/` with each user's library (`inbox/`, `library/`, journal, index, connectors); without a users file everything runs as the implicit admin in `users/admin/` |
+| `VIOLET_LIBRARY` | `/library` | Root: the users file and server settings, and `users/<name>/` with each user's library (`inbox/`, `library/`, journal, index); without a users file everything runs as the implicit admin in `users/admin/` |
+| `DATABASE_URL` | unset | Postgres for sign-ins, connectors, the job queue and what was fetched, e.g. `postgres://violet:secret@db:5432/violet`; without it they are in `.state.sqlite` at the root. See [docs/store.md](docs/store.md) |
 | `VIOLET_MIGRATE_TO` | the only admin | Whose library a root laid out with one library (`library/`, `inbox/`, … at the root) becomes when violet moves it into `users/<name>/` at startup; violet refuses to start when the users file has no admin or several |
 | `VIOLET_LISTEN` | `0.0.0.0:8080` | HTTP address |
 | `VIOLET_VISION_URL` | unset | OpenAI-compatible base URL for OCR and analysis |

@@ -4,13 +4,16 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use tokio::task::JoinHandle;
 
-use violet_core::{Clock, SystemClock};
+use violet_core::{Clock, Store, SystemClock};
 
 use crate::app::{Shared, lock_root};
 use crate::auth::{Auth, IMPLICIT_USER, LoginMode, User, Via};
 use crate::migrate::{self, user_dir};
 use crate::scan::Scans;
 use crate::{App, Error, Models, Result, watcher};
+
+/// Where an earlier violet kept the sign-in sessions.
+const OLD_SESSIONS_FILE: &str = ".sessions.sqlite";
 
 pub struct Server {
 	root: PathBuf,
@@ -96,6 +99,10 @@ impl Server {
 		clock: Arc<dyn Clock>,
 	) -> Result<Arc<Self>> {
 		let shared = Shared::new(&root, models, clock)?;
+		if lock.is_some() {
+			let taken = shared.store.import_sessions(&root, OLD_SESSIONS_FILE)?;
+			crate::app::took("sign-in sessions", &taken);
+		}
 		Ok(Arc::new(Self {
 			auth: shared.auth.clone(),
 			scans: shared.scans.clone(),
@@ -107,6 +114,10 @@ impl Server {
 			running: Mutex::default(),
 			feedback_url: OnceLock::new(),
 		}))
+	}
+
+	pub(crate) fn store(&self) -> &Store {
+		&self.shared.store
 	}
 
 	pub fn root(&self) -> &Path {

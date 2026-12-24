@@ -5,7 +5,9 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use time::OffsetDateTime;
 use tokio::sync::{Notify, Semaphore};
-use violet_core::{Clock, Index, Journal, Library, SystemClock};
+use violet_core::{
+	Clock, Database, Imported, Index, Journal, Library, LibraryState, Store, SystemClock,
+};
 use violet_model::{Client, ModelConfig};
 
 use crate::cache::PageCache;
@@ -42,6 +44,8 @@ pub struct ModelStatus {
 	pub text: bool,
 }
 
+pub const DATABASE_ENV: &str = "DATABASE_URL";
+
 #[derive(Clone)]
 pub struct Shared {
 	pub vision: Option<Arc<Client>>,
@@ -55,10 +59,12 @@ pub struct Shared {
 	pub scans: Arc<crate::scan::Scans>,
 	pub clock: Arc<dyn Clock>,
 	model_status: Arc<Mutex<Option<(Instant, ModelStatus)>>>,
+	pub(crate) store: Store,
 }
 
 impl Shared {
 	pub fn new(root: &Path, models: Models, clock: Arc<dyn Clock>) -> Result<Self> {
+		let store = Store::open(root, database(root).as_ref())?;
 		let client = |config: Option<ModelConfig>| {
 			config
 				.map(|config| Client::new(config).map(Arc::new))
@@ -71,13 +77,14 @@ impl Shared {
 			pages: Arc::new(PageCache::new(PAGE_CACHE_BYTES)),
 			renders: Arc::new(Semaphore::new(CONCURRENT_RENDERS)),
 			jobs: Arc::new(Semaphore::new(CONCURRENT_JOBS)),
-			auth: Arc::new(crate::auth::Auth::new(root, clock.clone())),
+			auth: Arc::new(crate::auth::Auth::new(root, clock.clone(), store.clone())),
 			scans: Arc::new(crate::scan::Scans::new(
 				crate::scan::SESSION_IDLE,
 				clock.clone(),
 			)),
 			clock,
 			model_status: Arc::default(),
+			store,
 		})
 	}
 
@@ -113,6 +120,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub struct App {
 	pub user: Option<String>,
 	pub library: Library,
+	/// What a reindex cannot rebuild.
+	pub state: LibraryState,
 	index: Mutex<Index>,
 	pub vision: Option<Arc<Client>>,
 	pub text: Option<Arc<Client>>,
@@ -174,9 +183,19 @@ impl App {
 	) -> Result<Arc<Self>> {
 		let fresh = !library.index_path().exists();
 		let index = Index::open(&library.index_path())?;
+		let state = shared.store.library(user.as_deref().unwrap_or_default());
+		if locked {
+			let taken = state.import(
+				library.root(),
+				&library.index_path(),
+				&library.connectors_path(),
+			)?;
+			took(user.as_deref().unwrap_or("this library"), &taken);
+		}
 		let app = Arc::new(Self {
 			user,
 			library,
+			state,
 			index: Mutex::new(index),
 			vision: shared.vision.clone(),
 			text: shared.text.clone(),
@@ -200,6 +219,24 @@ impl App {
 			tracing::error!(%error, "a change that did not finish could not be rolled back");
 		}
 		Ok(app)
+	}
+
+	/// The state of the library of `name` in `dir`, which may not have been opened yet.
+	pub fn state_of(&self, name: &str, dir: &Path) -> Result<LibraryState> {
+		let state = self.shared.store.library(&name.to_ascii_lowercase());
+		if self.locked {
+			state.import(
+				dir,
+				&dir.join(violet_core::library::INDEX_FILE),
+				&dir.join(violet_core::library::CONNECTORS_FILE),
+			)?;
+		}
+		Ok(state)
+	}
+
+	/// The libraries with state in the store, whether their folders are there or not.
+	pub fn stored_libraries(&self) -> Result<Vec<String>> {
+		Ok(self.shared.store.libraries()?)
 	}
 
 	/// The connectors, once the server started them.
@@ -248,6 +285,62 @@ impl App {
 	/// Whether the endpoints answer, asked at most every few seconds.
 	pub async fn model_status(&self) -> ModelStatus {
 		self.shared.model_status().await
+	}
+}
+
+const RETRIES: std::ops::Range<u32> = 0..25;
+
+/// Runs `work` again while the database does not answer, for about ten minutes: what it
+/// records must not be lost to a restart of the database.
+pub(crate) async fn insist<T, F>(app: &Arc<App>, work: F) -> Result<T>
+where
+	T: Send + 'static,
+	F: Fn(&App) -> violet_core::Result<T> + Clone + Send + 'static,
+{
+	for retry in RETRIES {
+		let work = work.clone();
+		match blocking(app, move |app| Ok(work(app))).await? {
+			Err(violet_core::Error::Unreachable(error)) => {
+				tracing::warn!(error, "the database does not answer; trying again");
+				tokio::time::sleep(Duration::from_secs(1 << retry.min(5))).await;
+			}
+			done => return Ok(done?),
+		}
+	}
+	blocking(app, move |app| Ok(work(app)?)).await
+}
+
+/// Postgres when `DATABASE_URL` names it, else none for the file at the root.
+fn database(root: &Path) -> Option<Database> {
+	match std::env::var(DATABASE_ENV) {
+		Ok(url) if !url.trim().is_empty() => Some(Database {
+			url: url.trim().to_string(),
+			schema: None,
+		}),
+		_ => violet_core::store::testing::database(root),
+	}
+}
+
+/// Logs what was taken over from the files of an earlier violet.
+pub(crate) fn took(whose: &str, imported: &Imported) {
+	match imported {
+		Imported::Nothing => {}
+		Imported::NotEmpty => tracing::warn!(
+			whose,
+			"the state files of an earlier violet are left alone: there is newer state"
+		),
+		Imported::Elsewhere => tracing::warn!(
+			whose,
+			"the state files of an earlier violet were taken over into another database: this \
+			 one starts without them; see docs/store.md"
+		),
+		Imported::Outdated => tracing::warn!(
+			whose,
+			"an earlier violet has run since its state was taken over; what it changed is not here"
+		),
+		Imported::Done(rows) => {
+			tracing::info!(whose, ?rows, "took over the state of an earlier violet");
+		}
 	}
 }
 

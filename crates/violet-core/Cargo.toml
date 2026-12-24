@@ -17,8 +17,10 @@ rusqlite = { version = "0.43", features = ["bundled"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres"] }
 thiserror.workspace = true
 time.workspace = true
+tokio.workspace = true
 ts-rs = { workspace = true, optional = true }
 uuid.workspace = true
 

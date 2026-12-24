@@ -10,7 +10,7 @@ use violet::migrate::{self, LIBRARY_ITEMS};
 use violet::pipeline;
 use violet::users::{self, NO_CHECK};
 use violet::{App, Error, Models, Server};
-use violet_core::{ConnectorDefinition, ConnectorStore, Pending, Step};
+use violet_core::{ConnectorDefinition, Pending, Step};
 
 use crate::common::{Harness, splitting_fake, three_pages};
 use crate::users::{Api, As};
@@ -79,10 +79,36 @@ async fn legacy() -> Legacy {
 		.result
 		.sidecar
 		.id;
-	let store = ConnectorStore::open(&app.library.connectors_path()).unwrap();
-	store.create(&imap("alex-mail", Some("Alex"))).unwrap();
-	store.create(&imap("sam-mail", Some("sam"))).unwrap();
-	drop(store);
+	let old = rusqlite::Connection::open(app.library.connectors_path()).unwrap();
+	old.execute_batch(
+		"CREATE TABLE connectors (name TEXT PRIMARY KEY, state TEXT, last_run INTEGER,
+			last_success INTEGER, last_error TEXT, last_report TEXT,
+			needs_login INTEGER NOT NULL DEFAULT 0, removed INTEGER NOT NULL DEFAULT 0,
+			kind TEXT, owner TEXT, username TEXT, password TEXT, schedule TEXT,
+			utc_offset TEXT, area TEXT, tags TEXT, options TEXT)",
+	)
+	.unwrap();
+	for connector in [
+		imap("alex-mail", Some("Alex")),
+		imap("sam-mail", Some("sam")),
+	] {
+		old.execute(
+			"INSERT INTO connectors (name, kind, owner, username, password, schedule, utc_offset,
+				tags, options) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, '[]', ?8)",
+			rusqlite::params![
+				connector.name,
+				connector.kind,
+				connector.owner,
+				connector.username,
+				connector.password,
+				connector.schedule,
+				connector.utc_offset,
+				connector.options
+			],
+		)
+		.unwrap();
+	}
+	drop(old);
 	std::fs::write(app.library.inbox().join("waiting.pdf"), three_pages()).unwrap();
 	let mut stray = bill.clone();
 	stray.id = uuid::Uuid::new_v4();
@@ -188,7 +214,7 @@ async fn the_library_of_an_earlier_violet_becomes_the_library_of_its_admin() {
 		let library = api.library(user);
 		let connectors = Connectors::open(
 			violet::connectors::kinds::builtin(),
-			&library.library.connectors_path(),
+			library.state.connectors(),
 			library.clock(),
 		)
 		.unwrap();

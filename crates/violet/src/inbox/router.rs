@@ -57,7 +57,7 @@ async fn save_upload(app: &Arc<App>, user: &User, mut field: Field<'_>) -> Resul
 		blocking(app, move |app| {
 			if let Some(uploader) = uploader {
 				let sha256 = hash::sha256_file(&placed)?;
-				app.index().set_uploader(&sha256, &uploader)?;
+				app.state.set_uploader(&sha256, &uploader)?;
 			}
 			Ok(app.library.into_inbox(&placed, FsPath::new(&name))?)
 		})

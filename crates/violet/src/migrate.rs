@@ -4,8 +4,6 @@
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use violet_core::ConnectorStore;
-
 use crate::auth::{Role, USERS_FILE, Users, valid_user};
 use crate::{Error, Result};
 
@@ -122,21 +120,6 @@ pub fn migrate(root: &Path, wanted: Option<&str>) -> Result<Option<String>> {
 		}
 		std::fs::rename(&from, &to)?;
 		tracing::info!(from = %from.display(), to = %to.display(), "moved");
-	}
-	let connectors = dir.join(".connectors.sqlite");
-	if connectors.is_file() {
-		let store = ConnectorStore::open(&connectors)?;
-		for definition in store.definitions()? {
-			let owner = definition.owner.as_deref();
-			if owner.is_some_and(|owner| !owner.eq_ignore_ascii_case(&name)) {
-				tracing::warn!(
-					connector = definition.name,
-					owner,
-					user = name,
-					"the connector of another user stays in the library it was moved into"
-				);
-			}
-		}
 	}
 	tracing::info!(user = name, dir = %dir.display(), "the library of an earlier violet is now the library of this user");
 	Ok(Some(name))

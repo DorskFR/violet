@@ -116,8 +116,8 @@ and in the browser (`@dorsk/kagi`). violet keeps the users file, sessions, route
 - A random 256-bit token from the OS CSPRNG (`getrandom`) in a cookie
   `__Host-violet_session=…; Path=/; HttpOnly; Secure; SameSite=Lax`. Only its SHA-256 is
   stored, and the token never appears in logs.
-- Store: `.sessions.sqlite` at the library root, its own connection, so a request never waits on
-  the index lock. Losing the file signs everyone out and nothing else; it is not library data and
+- Store: the `sessions` table of the store (docs/store.md), so a request never waits on
+  the index lock. Losing it signs everyone out and nothing else; it is not library data and
   is not journaled. Columns: token hash, user, credential, created, last seen, expires, label
   (browser and OS from the User-Agent), and when its user last signed in (a new session, or a
   password change that gave the current password).
@@ -196,8 +196,8 @@ last admin cannot demote or remove themselves).
 ## Libraries
 
 ```text
-<root>/.users.json .scanners.json .passkeys.key .setup-token .sessions.sqlite .lock
-<root>/users/<name>/inbox/ library/ .originals/ .journal.jsonl .index.sqlite .connectors.sqlite
+<root>/.users.json .scanners.json .passkeys.key .setup-token .state.sqlite .lock
+<root>/users/<name>/inbox/ library/ .originals/ .journal.jsonl .index.sqlite
 ```
 
 - The server holds one library per user, named by the user name in lower case, opened at

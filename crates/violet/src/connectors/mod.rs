@@ -14,7 +14,6 @@ pub mod session;
 
 use std::collections::HashSet;
 use std::future::Future;
-use std::path::Path;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -27,13 +26,13 @@ use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use violet_core::{
 	Clock, ConnectorAdded, ConnectorHint, ConnectorItem, ConnectorItemRecord, ConnectorItemStatus,
-	ConnectorSource, ConnectorStore, hash,
+	ConnectorSource, ConnectorStore, LibraryState, hash,
 };
 
 pub use config::{ConnectorConfig, ConnectorInput};
 pub use schedule::Schedule;
 
-use crate::app::blocking;
+use crate::app::{blocking, insist};
 use crate::auth::User;
 use crate::inbox::delivery::Delivery;
 use crate::watcher::finished_name;
@@ -136,13 +135,13 @@ pub trait Runner: Send + Sync {
 	fn run<'a>(&'a self, run: Run<'a>) -> BoxFuture<'a, anyhow::Result<Report>>;
 
 	/// How many things the connector of that name handled, by how they ended.
-	fn counts(&self, index: &violet_core::Index, name: &str) -> Result<Counts>;
+	fn counts(&self, state: &LibraryState, name: &str) -> Result<Counts>;
 
 	/// Whether records are kept under that name.
-	fn kept(&self, index: &violet_core::Index, name: &str) -> Result<bool>;
+	fn kept(&self, state: &LibraryState, name: &str) -> Result<bool>;
 
 	/// Forgets the records kept under that name.
-	fn forget(&self, index: &mut violet_core::Index, name: &str) -> Result<()>;
+	fn forget(&self, state: &LibraryState, name: &str) -> Result<()>;
 }
 
 #[derive(Clone)]
@@ -496,10 +495,12 @@ fn missing(name: &str) -> Error {
 }
 
 impl Connectors {
-	/// Opens the connectors kept at `store`. None runs before [`spawn`].
-	pub fn open(kinds: Kinds, store: &Path, clock: Arc<dyn Clock>) -> anyhow::Result<Arc<Self>> {
-		let store = ConnectorStore::open(store)
-			.map_err(|error| anyhow!("cannot open {}: {error}", store.display()))?;
+	/// Opens the connectors in `store`. None runs before [`spawn`].
+	pub fn open(
+		kinds: Kinds,
+		store: ConnectorStore,
+		clock: Arc<dyn Clock>,
+	) -> anyhow::Result<Arc<Self>> {
 		let mut slots = Vec::new();
 		for definition in store.definitions()? {
 			let name = definition.name.clone();
@@ -588,18 +589,16 @@ impl Connectors {
 		let mut slots = self.slots();
 		match self.store.removed_by(&config.name)? {
 			Some(removed_by) if removed_by != config.owner => {
-				let mut index = app.index();
-				index.connector_forget_all(&config.name)?;
+				app.state.connector_forget_all(&config.name)?;
 				for runner in self.kinds.runners() {
-					runner.forget(&mut index, &config.name)?;
+					runner.forget(&app.state, &config.name)?;
 				}
 			}
 			Some(_) => {}
 			None if user.is_admin() => {}
 			None => {
-				let index = app.index();
 				for runner in self.kinds.runners() {
-					if runner.kept(&index, &config.name)? {
+					if runner.kept(&app.state, &config.name)? {
 						return Err(Error::Conflict(format!(
 							"the name {} holds earlier records; an admin can add this connector",
 							config.name
@@ -798,11 +797,7 @@ pub fn start(app: &Arc<App>) -> anyhow::Result<Vec<JoinHandle<()>>> {
 			tracing::warn!("{variable} is set and ignored: {instead}");
 		}
 	}
-	let connectors = Connectors::open(
-		kinds::builtin(),
-		&app.library.connectors_path(),
-		app.clock(),
-	)?;
+	let connectors = Connectors::open(kinds::builtin(), app.state.connectors(), app.clock())?;
 	app.set_connectors(connectors.clone())
 		.map_err(|_| anyhow!("connectors are already set up"))?;
 	Ok(spawn(app, &connectors))
@@ -940,7 +935,7 @@ async fn fetch_new(
 	report.listed = listed.len() as u32;
 	let handled = {
 		let name = config.name.clone();
-		blocking(app, move |app| Ok(app.index().connector_handled(&name)?)).await?
+		blocking(app, move |app| Ok(app.state.connector_handled(&name)?)).await?
 	};
 	let mut seen = HashSet::new();
 	for doc in listed {
@@ -1019,10 +1014,7 @@ async fn fetch_new(
 				row.error = Some(error);
 			}
 		}
-		blocking(app, move |app| {
-			Ok(app.index().connector_record(&row, None)?)
-		})
-		.await?;
+		insist(app, move |app| app.state.connector_record(&row, None)).await?;
 	}
 	Ok(report)
 }
@@ -1056,15 +1048,9 @@ pub(crate) fn deliver(
 ) -> Result<()> {
 	let mut delivery = Delivery::new(app);
 	let sha256 = delivery.write(file_name, bytes)?;
-	{
-		let mut index = app.index();
-		index.connector_record(row, Some(hint))?;
-		if let Some(owner) = owner {
-			index.set_uploader(&sha256, owner)?;
-		}
-	}
+	app.state.connector_deliver(row, Some(hint), owner)?;
 	if let Err(error) = delivery.place() {
-		app.index().forget_file(&sha256)?;
+		app.state.forget_file(&sha256)?;
 		return Err(error);
 	}
 	Ok(())
@@ -1172,7 +1158,7 @@ pub async fn create(
 
 fn connector_view(
 	connectors: &Connectors,
-	index: &violet_core::Index,
+	state: &LibraryState,
 	config: &ConnectorConfig,
 	slot: &Slot,
 	now: OffsetDateTime,
@@ -1181,9 +1167,9 @@ fn connector_view(
 	let runner = connectors.kinds.runner(&config.kind);
 	let mut counts = Counts::default();
 	if let Some(runner) = &runner {
-		counts = runner.counts(index, name)?;
+		counts = runner.counts(state, name)?;
 	} else {
-		for (status, count) in index.connector_counts(name)? {
+		for (status, count) in state.connector_counts(name)? {
 			match status {
 				ConnectorItemStatus::Ingested => counts.ingested = count,
 				ConnectorItemStatus::Skipped => counts.skipped = count,
@@ -1236,22 +1222,21 @@ fn connector_view(
 /// One connector as the settings show it.
 pub fn one(app: &App, connectors: &Connectors, name: &str) -> Result<ConnectorView> {
 	let (config, slot) = connectors.known(name)?;
-	connector_view(connectors, &app.index(), &config, &slot, app.now())
+	connector_view(connectors, &app.state, &config, &slot, app.now())
 }
 
 /// The connectors of the library, their schedules and last runs, and the newest remote
 /// documents they handled.
 pub fn view(app: &App, connectors: &Connectors) -> Result<ConnectorsView> {
 	let slots = connectors.slots().clone();
-	let index = app.index();
 	let now = app.now();
 	let mut views = Vec::new();
 	for slot in &slots {
 		if let Some(config) = slot.config() {
-			views.push(connector_view(connectors, &index, &config, slot, now)?);
+			views.push(connector_view(connectors, &app.state, &config, slot, now)?);
 		}
 	}
-	let items = index.connector_items(None, ITEMS_SHOWN)?;
+	let items = app.state.connector_items(None, ITEMS_SHOWN)?;
 	Ok(ConnectorsView {
 		connectors: views,
 		items,
@@ -1262,13 +1247,15 @@ pub fn view(app: &App, connectors: &Connectors) -> Result<ConnectorsView> {
 /// site still lists it.
 pub fn refetch(app: &App, connectors: &Connectors, id: i64) -> Result<ConnectorItem> {
 	let gone = || Error::NotFound(format!("connector item {id}"));
-	let item = app.index().connector_forget(id)?.ok_or_else(gone)?;
+	let item = app.state.connector_forget(id)?.ok_or_else(gone)?;
 	connectors.wake(&item.connector);
 	Ok(item)
 }
 
 #[cfg(test)]
 mod tests {
+	use std::path::Path;
+
 	use super::*;
 
 	struct Asks;
@@ -1306,8 +1293,7 @@ mod tests {
 	fn asking(dir: &Path) -> (Arc<App>, Arc<Connectors>) {
 		let kinds = Kinds::new().with("asks", |_| Ok(Box::new(Asks)));
 		let app = App::open(dir.join("root"), crate::Models::default()).unwrap();
-		let connectors =
-			Connectors::open(kinds, &app.library.connectors_path(), app.clock()).unwrap();
+		let connectors = Connectors::open(kinds, app.state.connectors(), app.clock()).unwrap();
 		let input = serde_json::from_value(serde_json::json!({
 			"name": "a", "kind": "asks", "username": "u", "password": "p", "schedule": "every 1d",
 		}))

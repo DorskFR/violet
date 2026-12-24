@@ -1,0 +1,39 @@
+# The store
+
+Documents, their sidecars and the journal are files, and `.index.sqlite` is rebuilt from them.
+What cannot be rebuilt is in the store:
+
+- sign-in sessions;
+- connectors, mailboxes included, with their passwords and saved sign-ins (treat as a secret);
+- the job queue;
+- which mails and remote documents were fetched, and where files waiting in the inbox came from.
+
+With `DATABASE_URL` it is a Postgres database, else the file `.state.sqlite` in `VIOLET_LIBRARY`.
+violet creates its tables. One violet serves a library, and one library root goes with one
+database. The connection is plain TCP, without TLS. `/readyz` fails while the database does not answer.
+
+## From an earlier violet
+
+Up to 0.17 this was in SQLite files: `.sessions.sqlite` at the root, and per user `.connectors.sqlite`
+and some tables of `.index.sqlite`. The first start takes them over in one transaction per library,
+counts the rows again, and logs `took over the state of an earlier violet`. The files are only read, so
+the earlier version still starts on them; what changed since then is not in them: a mail or a remote
+document fetched meanwhile is fetched again and shows up as a duplicate.
+
+A library is taken over once, and not when the store already holds rows of it. The marker
+`.state-imported` beside the files keeps them from being taken over again into a new database, as they
+only get older: old connectors and signed-out sessions would come back. To take them over again on
+purpose, stop violet, use an empty database, delete the markers and start it. The log warns about each of
+these cases, and when an earlier violet has written to the files since.
+
+`DATABASE_URL` set later does not move `.state.sqlite` into Postgres: violet refuses to start with an
+empty database next to that file.
+
+## Backup
+
+The state of a removed user stays, like the folder, until somebody of that name confirms to get it. To
+delete it, delete the rows whose `library` is that name (lower case) from every table that has the column,
+together with `users/<name>/`.
+
+Copy the library and `pg_dump` the database. Without the dump: people sign in again, connectors are
+added again, and recent mails are fetched again.

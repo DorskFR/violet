@@ -58,7 +58,7 @@ impl Api {
 
 	/// A session opened with a passkey, as a passkey sign-in leaves.
 	fn passkey_session(&self, user: &str, id: u8) -> Browser {
-		let sessions = self.harness.app.auth.sessions().unwrap();
+		let sessions = self.harness.app.auth.sessions();
 		let (token, session) = login::open_session(
 			sessions,
 			self.harness.app.now().unix_timestamp(),
@@ -296,9 +296,12 @@ async fn a_password_login_opens_a_new_session_each_time() {
 		api.get("/api/me", As::Browser(&forged)).await.status,
 		StatusCode::UNAUTHORIZED
 	);
-	let stored = std::fs::read(api.harness.root().join(".sessions.sqlite")).unwrap();
-	let stored = String::from_utf8_lossy(&stored);
-	assert!(!stored.contains(&first.cookie), "only the hash is stored");
+	let stored = api.harness.server.auth.sessions().list("sam").unwrap();
+	assert_eq!(stored.len(), 2);
+	assert!(
+		stored.iter().all(|session| session.hash != first.cookie),
+		"only the hash is stored"
+	);
 }
 
 #[tokio::test]

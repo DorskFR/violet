@@ -18,7 +18,7 @@ pub use config::{MailAction, Options, Rule, Scope, Security};
 use imap::{Criteria, Session};
 pub use reach::Reach;
 
-use crate::app::blocking;
+use crate::app::{blocking, insist};
 use crate::inbox::delivery::Delivery;
 use crate::{App, Error, Result};
 
@@ -102,7 +102,7 @@ fn criteria(rule: &Rule, today: time::Date) -> Criteria {
 }
 
 async fn record(app: &Arc<App>, record: MailRecord) -> anyhow::Result<i64> {
-	Ok(blocking(app, move |app| Ok(app.index().mail_record(&record, &[])?)).await?)
+	Ok(insist(app, move |app| app.state.mail_record(&record, &[])).await?)
 }
 
 async fn sync_rule(
@@ -122,7 +122,7 @@ async fn sync_rule(
 		let (name, folder, found) = (mailbox.name.clone(), rule.folder.clone(), uids.clone());
 		blocking(app, move |app| {
 			Ok(app
-				.index()
+				.state
 				.mail_handled(&name, &folder, uidvalidity, &found)?)
 		})
 		.await?
@@ -169,7 +169,7 @@ async fn sync_rule(
 		if let Some(message_id) = parsed.message_id.clone() {
 			let siblings = mailbox.siblings.clone();
 			let seen = blocking(app, move |app| {
-				Ok(app.index().mail_message_handled(&message_id, &siblings)?)
+				Ok(app.state.mail_message_handled(&message_id, &siblings)?)
 			})
 			.await?;
 			if seen {
@@ -229,10 +229,7 @@ async fn sync_rule(
 		app.wake_watcher.notify_one();
 		if let Err(error) = mark(session, meta.uid, &rule.action).await {
 			let error = format!("the mail could not be marked on the server: {error:#}");
-			blocking(app, move |app| {
-				Ok(app.index().mail_set_error(id, &error)?)
-			})
-			.await?;
+			blocking(app, move |app| Ok(app.state.mail_set_error(id, &error)?)).await?;
 			report
 				.errors
 				.push(format!("{} UID {}: not marked", rule.folder, meta.uid));
@@ -265,19 +262,10 @@ pub(crate) fn deliver(
 	for file in &files {
 		hints.push((delivery.write(&file.name, &file.bytes)?, hint.clone()));
 	}
-	let id = {
-		let mut index = app.index();
-		let id = index.mail_record(row, &hints)?;
-		if let Some(owner) = owner {
-			for (sha256, _) in &hints {
-				index.set_uploader(sha256, owner)?;
-			}
-		}
-		id
-	};
+	let id = app.state.mail_deliver(row, &hints, owner)?;
 	if let Err(error) = delivery.place() {
 		for (sha256, _) in &hints {
-			app.index().forget_file(sha256)?;
+			app.state.forget_file(sha256)?;
 		}
 		return Err(error);
 	}
@@ -286,7 +274,7 @@ pub(crate) fn deliver(
 
 /// The newest handled mails of the library.
 pub fn view(app: &App) -> Result<MailView> {
-	let processed = app.index().mail_processed(None, PROCESSED_SHOWN)?;
+	let processed = app.state.mail_processed(None, PROCESSED_SHOWN)?;
 	Ok(MailView { processed })
 }
 
@@ -294,7 +282,7 @@ pub fn view(app: &App) -> Result<MailView> {
 /// still matches it.
 pub fn reprocess(app: &App, id: i64) -> Result<ProcessedMail> {
 	let gone = || Error::NotFound(format!("processed mail {id}"));
-	let mail = app.index().mail_forget(id)?.ok_or_else(gone)?;
+	let mail = app.state.mail_forget(id)?.ok_or_else(gone)?;
 	if let Some(connectors) = app.connectors() {
 		connectors.wake(&mail.account);
 	}

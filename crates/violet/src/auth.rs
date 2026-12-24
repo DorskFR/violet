@@ -16,7 +16,7 @@ use axum::http::header::{AUTHORIZATION, COOKIE};
 use kagi::{Kagi, Passkey, Settings, Url};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
-use violet_core::{Clock, Sessions, hash};
+use violet_core::{Clock, Sessions, Store, hash};
 
 use crate::login::{self, Login};
 use crate::{Error, Result};
@@ -25,7 +25,6 @@ pub const USERS_FILE: &str = ".users.json";
 /// Whose library the implicit admin works in: without a users file, and for nobody signed in
 /// while sign-in is optional or no account can sign in yet.
 pub const IMPLICIT_USER: &str = "admin";
-pub const SESSIONS_FILE: &str = ".sessions.sqlite";
 /// The key decoy passkeys are derived from, so a name without passkeys answers the same across
 /// restarts.
 pub const DECOY_KEY_FILE: &str = ".passkeys.key";
@@ -670,7 +669,7 @@ pub struct Auth {
 	config: OnceLock<AuthConfig>,
 	users: Cached<Users>,
 	settings: Mutex<()>,
-	sessions: OnceLock<Result<Sessions, String>>,
+	sessions: Sessions,
 	passkeys: OnceLock<Result<Kagi<String>, String>>,
 	setup_token: Mutex<Option<String>>,
 	pub login: Login,
@@ -691,13 +690,13 @@ pub fn session_cookie(headers: &HeaderMap) -> Option<&str> {
 }
 
 impl Auth {
-	pub fn new(root: &Path, clock: Arc<dyn Clock>) -> Self {
+	pub fn new(root: &Path, clock: Arc<dyn Clock>, store: Store) -> Self {
 		Self {
 			root: root.to_path_buf(),
 			config: OnceLock::new(),
 			users: Cached::new(root.join(USERS_FILE), Users::parse),
 			settings: Mutex::new(()),
-			sessions: OnceLock::new(),
+			sessions: Sessions::new(store),
 			passkeys: OnceLock::new(),
 			setup_token: Mutex::new(None),
 			login: Login::default(),
@@ -815,14 +814,8 @@ impl Auth {
 			&& !self.users()?.is_some_and(|users| users.any_credential()))
 	}
 
-	/// The session store, opened on first use.
-	pub fn sessions(&self) -> Result<&Sessions> {
-		self.sessions
-			.get_or_init(|| {
-				Sessions::open(&self.root.join(SESSIONS_FILE)).map_err(|error| error.to_string())
-			})
-			.as_ref()
-			.map_err(|error| Error::Internal(format!("{SESSIONS_FILE}: {error}")))
+	pub fn sessions(&self) -> &Sessions {
+		&self.sessions
 	}
 
 	/// The users file, none when there is no such file; an error when it cannot be used, so
@@ -897,7 +890,7 @@ impl Auth {
 	}
 
 	fn session_user(&self, users: &Users, token: &str, live: bool) -> Result<Option<User>> {
-		let sessions = self.sessions()?;
+		let sessions = self.sessions();
 		let hash = hash::sha256(token.as_bytes());
 		let Some(session) = sessions.get(&hash)? else {
 			return Ok(None);

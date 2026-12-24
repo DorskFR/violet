@@ -1,4 +1,4 @@
-use violet_core::{JobQueue, JobState};
+use violet_core::JobState;
 
 use super::types::{JobCounts, Status};
 use crate::app::ModelStatus;
@@ -7,8 +7,7 @@ use crate::{App, Result};
 const FAILED_JOBS_SHOWN: u32 = 20;
 
 pub fn status(app: &App, model: ModelStatus) -> Result<Status> {
-	let index = app.index();
-	let queue = JobQueue::new(index.connection())?;
+	let queue = app.state.jobs();
 	let mut jobs = JobCounts::default();
 	for (state, count) in queue.counts()? {
 		match state {

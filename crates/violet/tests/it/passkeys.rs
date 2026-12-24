@@ -1027,7 +1027,7 @@ async fn refused_passkeys_count_against_the_name_like_wrong_passwords() {
 #[tokio::test]
 async fn adding_a_passkey_needs_a_recent_sign_in() {
 	let api = accounts(LoginMode::Required).await;
-	let sessions = api.harness.app.auth.sessions().unwrap();
+	let sessions = api.harness.app.auth.sessions();
 	let password = api.users_file()["users"][0]["password"]
 		.as_str()
 		.unwrap()
@@ -1128,7 +1128,7 @@ async fn removing_a_passkey_ends_its_sessions() {
 		.passkey_sign_in("alex", &phone, &Wire::default())
 		.await
 		.browser();
-	let sessions = api.harness.app.auth.sessions().unwrap();
+	let sessions = api.harness.app.auth.sessions();
 	assert_eq!(sessions.list("alex").unwrap().len(), 2);
 	let removed = api
 		.call(
