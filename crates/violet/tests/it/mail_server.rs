@@ -256,6 +256,11 @@ fn search(folder: &Folder, args: &[String]) -> Vec<u32> {
 				keep.retain(|message| message.received >= since);
 				at += 1;
 			}
+			"UID" => {
+				let wanted: Vec<u32> = value.split(',').map(|uid| uid.parse().unwrap()).collect();
+				keep.retain(|message| wanted.contains(&message.uid));
+				at += 1;
+			}
 			"UNKEYWORD" => {
 				keep.retain(|message| !message.flags.contains(&value));
 				at += 1;

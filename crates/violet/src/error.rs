@@ -13,7 +13,8 @@ pub enum Error {
 	Forbidden(String),
 	/// Too many attempts; the seconds to wait.
 	TooMany(u64),
-	/// A device the server talks to, such as a scanner, failed or did not answer.
+	/// Something the server talks to, such as a scanner, a model or the database, failed or did
+	/// not answer; it may later.
 	Unavailable(String),
 	Internal(String),
 }
@@ -46,6 +47,7 @@ impl From<violet_core::Error> for Error {
 		match error {
 			violet_core::Error::NotFound(what) => Self::NotFound(what),
 			violet_core::Error::Invalid(message) => Self::Invalid(message),
+			violet_core::Error::Unreachable(_) => Self::Unavailable(error.to_string()),
 			other => Self::Internal(other.to_string()),
 		}
 	}
@@ -59,7 +61,12 @@ impl From<violet_pdf::Error> for Error {
 
 impl From<violet_model::Error> for Error {
 	fn from(error: violet_model::Error) -> Self {
-		Self::Internal(format!("model: {error}"))
+		let message = format!("model: {error}");
+		if error.is_away() {
+			Self::Unavailable(message)
+		} else {
+			Self::Internal(message)
+		}
 	}
 }
 

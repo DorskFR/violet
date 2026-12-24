@@ -112,7 +112,7 @@ pub struct Rule {
 	pub max_age_days: u32,
 	#[serde(default)]
 	pub scope: Scope,
-	/// Also take inline parts; images under 20 KB are still left out.
+	/// Also take inline images; those under 20 KB are still left out.
 	#[serde(default)]
 	pub include_inline: bool,
 	#[serde(default)]
@@ -142,6 +142,18 @@ impl Rule {
 	}
 	fn default_max_age() -> u32 {
 		DEFAULT_MAX_AGE_DAYS
+	}
+
+	/// What it takes from a mail, on one line: two rules with the same answer take the same.
+	pub fn takes(&self) -> String {
+		serde_json::json!([
+			self.scope.attachments(),
+			self.scope.eml(),
+			self.include_inline,
+			self.filename_include,
+			self.filename_exclude
+		])
+		.to_string()
 	}
 
 	/// Whether an attachment name passes the include and exclude globs.

@@ -20,7 +20,7 @@ const MAX_LINE: u64 = 1024 * 1024;
 /// Room for the largest mail the sync takes plus the FETCH line and other items around it.
 const MAX_RESPONSE: usize = super::MAX_MAIL_BYTES as usize + 8 * 1024 * 1024;
 const READ_TIMEOUT: Duration = Duration::from_secs(120);
-const UIDS_PER_COMMAND: usize = 200;
+pub(super) const UIDS_PER_COMMAND: usize = 200;
 
 pub trait Stream: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Stream for T {}
@@ -383,6 +383,11 @@ pub fn internal_date(value: &str) -> Option<String> {
 		.ok()
 }
 
+fn uid_set(uids: &[u32]) -> String {
+	let uids: Vec<String> = uids.iter().map(u32::to_string).collect();
+	uids.join(",")
+}
+
 /// Which mails a SEARCH asks for.
 #[derive(Debug, Clone, Default)]
 pub struct Criteria {
@@ -394,6 +399,8 @@ pub struct Criteria {
 	pub without_keyword: Option<String>,
 	pub unseen: bool,
 	pub unflagged: bool,
+	/// Of these mails only; none means of all.
+	pub uids: Vec<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -578,6 +585,10 @@ impl Session {
 			args.push(Arg::Raw(" CHARSET UTF-8"));
 		}
 		args.push(Arg::Raw(" UNDELETED"));
+		let set = uid_set(&criteria.uids);
+		if !set.is_empty() {
+			args.extend([Arg::Raw(" UID "), Arg::Raw(&set)]);
+		}
 		if let Some(since) = &since {
 			args.extend([Arg::Raw(" SINCE "), Arg::Raw(since)]);
 		}
@@ -647,11 +658,7 @@ impl Session {
 	pub async fn fetch_meta(&mut self, uids: &[u32]) -> anyhow::Result<Vec<Meta>> {
 		let mut metas = Vec::new();
 		for chunk in uids.chunks(UIDS_PER_COMMAND) {
-			let set = chunk
-				.iter()
-				.map(u32::to_string)
-				.collect::<Vec<_>>()
-				.join(",");
+			let set = uid_set(chunk);
 			let data = self
 				.command(&[
 					Arg::Raw("UID FETCH "),

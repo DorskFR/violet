@@ -33,6 +33,30 @@ pub enum Error {
 	Answer(String),
 }
 
+impl Error {
+	/// Whether the same request may work later: the server is away, starting or busy.
+	#[must_use]
+	pub fn is_transient(&self) -> bool {
+		match self {
+			Self::Http(error) => {
+				error.is_timeout() || error.is_connect() || error.is_request() || error.is_body()
+			}
+			Self::Status { status, .. } => matches!(status, 429 | 502 | 503 | 504),
+			Self::Answer(_) => false,
+		}
+	}
+
+	/// Whether it is the server that is away, and not this request that takes it too long: then
+	/// the work can wait for its return.
+	#[must_use]
+	pub fn is_away(&self) -> bool {
+		match self {
+			Self::Http(error) if error.is_timeout() => error.is_connect(),
+			_ => self.is_transient(),
+		}
+	}
+}
+
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 #[derive(Debug, Clone)]

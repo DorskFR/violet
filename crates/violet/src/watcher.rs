@@ -273,10 +273,23 @@ fn claim(app: &App) -> Result<Option<Job>> {
 	Ok(app.state.jobs().claim()?)
 }
 
-fn finish(app: &App, id: i64, error: Option<&str>) -> violet_core::Result<()> {
-	match error {
-		None => app.state.jobs().complete(id),
-		Some(error) => app.state.jobs().fail(id, error),
+enum End {
+	Done,
+	/// What it needs is away; it is tried again later.
+	Later(String),
+	Failed(String),
+}
+
+fn finish(app: &App, id: i64, end: &End) -> violet_core::Result<()> {
+	match end {
+		End::Done => app.state.jobs().complete(id),
+		End::Later(error) => {
+			if !app.state.jobs().postpone(id, error)? {
+				tracing::error!(job = id, error, "job failed");
+			}
+			Ok(())
+		}
+		End::Failed(error) => app.state.jobs().fail(id, error),
 	}
 }
 
@@ -294,16 +307,22 @@ pub async fn run_next(app: &Arc<App>) -> Result<Option<(Job, Result<Outcome>)>> 
 		Some(path) => pipeline::ingest(app, Path::new(path)).await,
 		None => Err(Error::Invalid("job without a path".into())),
 	};
-	match &result {
-		Ok(outcome) => tracing::info!(job = job.id, ?outcome, "job done"),
-		Err(error) => tracing::error!(job = job.id, key = job.key, %error, "job failed"),
-	}
-	let finished = job.clone();
-	let recorded = result.as_ref().err().map(ToString::to_string);
-	insist(app, move |app| {
-		finish(app, finished.id, recorded.as_deref())
-	})
-	.await?;
+	let end = match &result {
+		Ok(outcome) => {
+			tracing::info!(job = job.id, ?outcome, "job done");
+			End::Done
+		}
+		Err(error @ Error::Unavailable(_)) => {
+			tracing::warn!(job = job.id, key = job.key, %error, "job put off");
+			End::Later(error.to_string())
+		}
+		Err(error) => {
+			tracing::error!(job = job.id, key = job.key, %error, "job failed");
+			End::Failed(error.to_string())
+		}
+	};
+	let (id, end) = (job.id, Arc::new(end));
+	insist(app, move |app| finish(app, id, &end)).await?;
 	Ok(Some((job, result)))
 }
 

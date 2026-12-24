@@ -11,7 +11,7 @@ use tower::ServiceExt;
 use violet::auth::{Role, Scope, User};
 use violet::connectors::{
 	self, Auth, BoxFuture, Connector, ConnectorConfig, Connectors, Credentials, Kinds, Login,
-	RemoteDoc, Report,
+	RemoteDoc, Report, Sort,
 };
 use violet::pipeline::{self, Outcome};
 use violet::{Error, Models};
@@ -127,6 +127,15 @@ impl Connector for Payroll {
 			let docs = self.site.docs.lock().unwrap();
 			Ok(docs.iter().map(|(doc, _)| doc.clone()).collect())
 		})
+	}
+
+	fn missing(&self) -> Vec<Sort> {
+		let sort = Sort {
+			prefix: "2026-",
+			label: "payslips",
+		};
+		let empty = self.site.docs.lock().unwrap().is_empty();
+		empty.then_some(sort).into_iter().collect()
 	}
 
 	fn fetch<'a>(&'a mut self, remote_id: &'a str) -> BoxFuture<'a, anyhow::Result<Vec<u8>>> {
@@ -362,6 +371,18 @@ async fn a_code_login_from_the_settings_lets_runs_file_documents_once_with_their
 	let next = connectors.next_run("pay", before).unwrap().unwrap();
 	assert!(next > before + time::Duration::hours(1), "back on schedule");
 	assert_eq!(view(&harness)["items"].as_array().unwrap().len(), 3);
+
+	site.docs.lock().unwrap().clear();
+	connectors::run(&harness.app, &connectors, "pay")
+		.await
+		.unwrap();
+	let emptied = &view(&harness)["connectors"][0];
+	assert_eq!(
+		emptied["last_error"],
+		"the site lists no payslips any more, but did before; if that is right, leave payslips \
+		 out in the options"
+	);
+	assert_eq!(emptied["last_success"], healthy["last_success"]);
 }
 
 #[tokio::test]

@@ -245,7 +245,11 @@ journal: string | null, };
 
 export type ProcessedMailStatus = "ingested" | "skipped" | "failed";
 
-export type ProcessedMail = { id: number, account: string, folder: string, uidvalidity: number, uid: number, message_id: string | null, sender: string | null, subject: string | null, received: string | null, status: ProcessedMailStatus, files: number, detail: string | null, error: string | null, processed_at: string, };
+export type ProcessedMail = { id: number, account: string, folder: string, uidvalidity: number, uid: number, message_id: string | null, sender: string | null, subject: string | null, received: string | null, status: ProcessedMailStatus, files: number, detail: string | null, error: string | null, processed_at: string, 
+/**
+ * From when on a failed mail is tried again.
+ */
+retry_at: string | null, };
 
 export type MailStatus = { 
 /**

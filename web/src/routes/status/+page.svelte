@@ -256,6 +256,11 @@
 									{:else if item.detail}
 										<Text tone="muted" size="sm" wrap="anywhere">{item.detail}</Text>
 									{/if}
+									{#if item.retry_at}
+										<Text tone="muted" size="sm">
+											{m.inbox_mail_next_try()} <Timestamp value={item.retry_at} mode="relative" size="sm" tone="muted" />
+										</Text>
+									{/if}
 								</div>
 								<Badge tone={mailTone[item.status]} size="sm">
 									{item.status === 'ingested' && item.files !== 1

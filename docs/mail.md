@@ -58,7 +58,7 @@ Rules:
 | `filename_include`, `filename_exclude` | none | Case-insensitive globs (`*`, `?`) on attachment names; exclude wins |
 | `max_age_days` | 30 | Only mails the server received within that many days |
 | `scope` | `attachments` | `attachments`, `eml` (the whole mail as one `.eml` file) or `both` |
-| `include_inline` | false | Also take inline parts; images under 20 KB (logos, signatures) are always left out |
+| `include_inline` | false | Also take inline images; those under 20 KB (logos, signatures) are always left out. Other files are taken whether they are sent inline or attached |
 | `action` | `keyword` | How a taken mail is marked on the server, which also keeps the next search from matching it: `keyword` (the keyword `violet-ingested`), `keyword:<name>`, `seen`, `flag` or `move:<folder>`. Mails are never deleted |
 
 An option or a rule field violet does not know, or a value that does not add up, is a 400
@@ -67,7 +67,11 @@ there, for the user who added it.
 
 Only attachments violet can read are taken: PDF, PNG, JPEG, office files, `.txt`, `.md` and
 `.eml`; calendar invites, signatures and the like are left out. A mail with nothing to take
-is recorded as skipped and left unmarked on the server.
+is recorded as skipped and left unmarked on the server. The record names what the rule takes (its
+scope, `include_inline` and file names): a rule that takes the same does not read the mail again,
+any other still does, in this folder or another. So an edited rule looks once more at the skipped
+mails of its last `max_age_days`. Records from before 0.19 name no rule and hold a skipped mail
+back in its folder.
 
 What happens to a matching mail:
 
@@ -75,7 +79,7 @@ What happens to a matching mail:
    skipped.
 2. Its files go into `users/<name>/inbox/`, all or none, once
    the mail is recorded in the index: the name of its mailbox as `account`, folder,
-   UIDVALIDITY, UID, Message-ID, sender, subject and arrival time. A mail already recorded
+   UIDVALIDITY, UID, Message-ID, sender, subject and arrival time. A mail already taken
    under its UID, or under its Message-ID in any folder of any mailbox of the same library, is
    not taken again, so a server that renumbers a folder (new UIDVALIDITY) does not bring old
    mails back. A mail in the mailboxes of two users is taken for each of them.
@@ -94,10 +98,15 @@ sees those of the mailboxes of their own library only.
 Undoing the ingest of a mail's document does not fetch the mail again. The record of handled
 mails is kept in the [store](store.md) and is not rebuilt by `violet reindex` (like the job
 queue); losing it makes the next run take recent mails again, which the pipeline
-then sees as duplicates. `POST /api/mail/processed/:id/reprocess` forgets one record and runs
-its mailbox, which takes the mail again if the folder search still matches it: that is the
-case for skipped and failed mails (they are never marked) but not for a mail the action
-already marked.
+then sees as duplicates. `POST /api/mail/processed/:id/reprocess` runs the mailbox
+of one record again, which takes the mail if a rule still matches it, however old it is. That is
+the case for skipped and failed mails (they are never marked) but not for a mail the action
+already marked, whose record is forgotten.
+
+A mail whose files could not be saved is recorded as failed and the run ends with its error.
+It is tried again after 10 minutes, then an hour, 6 hours and from then on once a day, until it is
+taken; runs before that leave it alone and take the other mails. The status page shows the next
+try, and Retry makes it at once.
 
 Removing a mailbox keeps its records in its library, as for any connector: adding it again
 under its name takes nothing twice.

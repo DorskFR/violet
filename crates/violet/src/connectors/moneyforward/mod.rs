@@ -13,7 +13,7 @@ use serde::Deserialize;
 use super::session::{Jar, Response, Session};
 use super::{
 	BoxFuture, Choice, Connector, ConnectorConfig, Credentials, KindView, Login, OptionInput,
-	OptionSpec, RemoteDoc,
+	OptionSpec, RemoteDoc, Sort,
 };
 use html::Slip;
 
@@ -53,6 +53,17 @@ fn every_document() -> Vec<Documents> {
 		Documents::BonusSlips,
 		Documents::WithholdingSlips,
 	]
+}
+
+impl Documents {
+	const fn sort(self) -> Sort {
+		let (prefix, label) = match self {
+			Self::Payslips => ("payslip:", "payslips"),
+			Self::BonusSlips => ("bonus:", "bonus slips"),
+			Self::WithholdingSlips => ("withholding:", "withholding slips"),
+		};
+		Sort { prefix, label }
+	}
 }
 
 impl Options {
@@ -149,6 +160,7 @@ struct MoneyForward {
 	session: Session,
 	credentials: Option<Credentials>,
 	code_token: Option<String>,
+	missing: Vec<Sort>,
 }
 
 fn blocked(response: &Response) -> anyhow::Result<()> {
@@ -215,6 +227,7 @@ impl MoneyForward {
 			session: Session::new(USER_AGENT)?,
 			credentials: None,
 			code_token: None,
+			missing: Vec::new(),
 		})
 	}
 
@@ -447,18 +460,27 @@ impl Connector for MoneyForward {
 	fn list(&mut self) -> BoxFuture<'_, anyhow::Result<Vec<RemoteDoc>>> {
 		Box::pin(async move {
 			let mut docs = Vec::new();
+			self.missing.clear();
 			for documents in self.options.documents.clone() {
-				docs.extend(match documents {
+				let slips = match documents {
 					Documents::Payslips => self.payslips().await?,
 					Documents::BonusSlips => self.bonus_slips().await?,
 					Documents::WithholdingSlips => self.withholding_slips().await?,
-				});
+				};
+				if slips.is_empty() {
+					self.missing.push(documents.sort());
+				}
+				docs.extend(slips);
 			}
 			if let Some(since) = self.options.since.as_deref() {
 				docs.retain(|doc| doc.date.as_deref().is_none_or(|date| date >= since));
 			}
 			Ok(docs)
 		})
+	}
+
+	fn missing(&self) -> Vec<Sort> {
+		self.missing.clone()
 	}
 
 	fn fetch<'a>(&'a mut self, remote_id: &'a str) -> BoxFuture<'a, anyhow::Result<Vec<u8>>> {

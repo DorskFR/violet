@@ -84,9 +84,13 @@ fn file_name(part: &MessagePart<'_>) -> String {
 	bounded(&name)
 }
 
-fn is_image(part: &MessagePart<'_>) -> bool {
+fn is_image(part: &MessagePart<'_>, name: &str) -> bool {
 	part.content_type()
 		.is_some_and(|kind| kind.ctype().eq_ignore_ascii_case("image"))
+		|| matches!(
+			extract::extension(name).as_str(),
+			"png" | "jpg" | "jpeg" | "gif" | "webp"
+		)
 }
 
 /// The files `rule` takes from a raw RFC 5322 message, and what the message says about
@@ -138,10 +142,10 @@ pub fn pick(raw: &[u8], rule: &Rule) -> Parsed {
 			continue;
 		}
 		let name = file_name(&part);
-		let inline = part.is_inline() || !part.is_attachment();
-		let reason = if inline && !rule.include_inline {
+		let inline_image = (part.is_inline() || !part.is_attachment()) && is_image(&part, &name);
+		let reason = if inline_image && !rule.include_inline {
 			Some("inline")
-		} else if inline && is_image(&part) && part.decoded_len() < MIN_INLINE_IMAGE {
+		} else if inline_image && part.decoded_len() < MIN_INLINE_IMAGE {
 			Some("small inline image")
 		} else if !readable(&extract::extension(&name)) {
 			Some("not a kind of file violet reads")

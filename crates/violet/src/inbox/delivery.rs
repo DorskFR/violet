@@ -137,6 +137,8 @@ mod tests {
 			files: names.len() as u32,
 			detail: None,
 			error: None,
+			takes: String::new(),
+			at: time::OffsetDateTime::UNIX_EPOCH,
 		};
 		let files = names
 			.iter()
