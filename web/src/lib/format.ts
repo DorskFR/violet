@@ -1,13 +1,9 @@
 import { m } from '#lib/paraglide/messages.js';
+import { CURRENCY_DIGITS } from './api-types';
+
+/** As the server stores amounts; Intl counts the digits of some currencies differently. */
 export function currencyDigits(currency: string): number {
-	try {
-		return (
-			new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions()
-				.maximumFractionDigits ?? 2
-		);
-	} catch {
-		return 2;
-	}
+	return CURRENCY_DIGITS[currency.toUpperCase()] ?? 2;
 }
 
 export function formatAmount(
@@ -20,7 +16,12 @@ export function formatAmount(
 	const digits = currencyDigits(currency);
 	const value = minor / 10 ** digits;
 	try {
-		return new Intl.NumberFormat(locale, { style: 'currency', currency }).format(value);
+		return new Intl.NumberFormat(locale, {
+			style: 'currency',
+			currency,
+			minimumFractionDigits: digits,
+			maximumFractionDigits: digits,
+		}).format(value);
 	} catch {
 		return `${new Intl.NumberFormat(locale, { minimumFractionDigits: digits }).format(value)} ${currency}`;
 	}
@@ -36,15 +37,28 @@ export function amountToInput(
 	return (minor / 10 ** digits).toFixed(digits);
 }
 
-/** Major units as typed ("1,200", "12.50", "¥980") to minor units; null when empty or not a number. */
-export function parseAmount(text: string, currency: string | null | undefined): number | null {
+/** Only a single comma before the last one or two digits is a decimal sign: "1,200" is 1200. */
+function parseScaled(text: string, digits: number): number | null {
 	const cleaned = text
 		.normalize('NFKC')
-		.replace(/[,\s_'¥$€£円]/g, '')
-		.trim();
+		.replace(/[\s_'¥$€£円]/g, '')
+		.replace(
+			/^(-?(?:\d+|\d{1,3}(?:\.\d{3})+)),(\d{1,2})$/,
+			(_, whole: string, rest: string) => `${whole.replace(/\./g, '')}.${rest}`,
+		)
+		.replace(/,/g, '');
 	if (!/^-?\d+(\.\d+)?$/.test(cleaned)) return null;
-	const digits = currency ? currencyDigits(currency) : 0;
 	return Math.round(Number(cleaned) * 10 ** digits);
+}
+
+/** Major units as typed ("1,200", "12.50", "12,50", "¥980") to minor units; null when empty or not a number. */
+export function parseAmount(text: string, currency: string | null | undefined): number | null {
+	return parseScaled(text, currency ? currencyDigits(currency) : 0);
+}
+
+/** Major units as typed to thousandths, which hold an amount of any currency. */
+export function parseThousandths(text: string): number | null {
+	return parseScaled(text, 3);
 }
 
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;

@@ -56,10 +56,10 @@ Rules:
 | `folder` | `INBOX` | Subfolders with the server's separator, e.g. `INBOX/Bills` or `INBOX.Bills` |
 | `from`, `to`, `subject` | none | Substrings the server matches in those headers |
 | `filename_include`, `filename_exclude` | none | Case-insensitive globs (`*`, `?`) on attachment names; exclude wins |
-| `max_age_days` | 30 | Only mails the server received within that many days |
+| `max_age_days` | 30 | Only mails the server received within that many days, or since the last run that succeeded when that is longer ago |
 | `scope` | `attachments` | `attachments`, `eml` (the whole mail as one `.eml` file) or `both` |
 | `include_inline` | false | Also take inline images; those under 20 KB (logos, signatures) are always left out. Other files are taken whether they are sent inline or attached |
-| `action` | `keyword` | How a taken mail is marked on the server, which also keeps the next search from matching it: `keyword` (the keyword `violet-ingested`), `keyword:<name>`, `seen`, `flag` or `move:<folder>`. Mails are never deleted |
+| `action` | `keyword` | How a taken mail is marked on the server, which also keeps the next search from matching it: `keyword` (the keyword `violet-ingested`), `keyword:<name>`, `seen`, `flag` or `move:<folder>`. With `seen` and `flag`, a mail you open or star yourself is still taken when it came since the last run that succeeded (counted from the day before it); older ones are left. Mails are never deleted |
 
 An option or a rule field violet does not know, or a value that does not add up, is a 400
 that says which. The files go into the inbox of the library the mailbox is in and are filed
@@ -101,7 +101,8 @@ queue); losing it makes the next run take recent mails again, which the pipeline
 then sees as duplicates. `POST /api/mail/processed/:id/reprocess` runs the mailbox
 of one record again, which takes the mail if a rule still matches it, however old it is. That is
 the case for skipped and failed mails (they are never marked) but not for a mail the action
-already marked, whose record is forgotten.
+already marked, whose record is forgotten; with `seen` and `flag` such a mail is taken again when
+it came since the last run.
 
 A mail whose files could not be saved is recorded as failed and the run ends with its error.
 It is tried again after 10 minutes, then an hour, 6 hours and from then on once a day, until it is

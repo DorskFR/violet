@@ -41,7 +41,8 @@ impl Scope {
 }
 
 /// What marks a mail on the server once its files are in the inbox; the search leaves out
-/// mails already marked.
+/// mails already marked. The owner sets `Seen` and `Flag` too, so mails that came since the
+/// last run are looked at with either.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MailAction {
 	Keyword(String),

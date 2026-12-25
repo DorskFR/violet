@@ -4,7 +4,7 @@ use image::metadata::Orientation;
 use image::{DynamicImage, ExtendedColorType, ImageFormat, Rgb, RgbImage, Rgba, RgbaImage};
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream, dictionary};
 use violet_pdf::{
-	Error, Kind, MAX_RENDER_SIDE, delete_pages, detect, image_to_pdf, merge, page_count,
+	Error, Kind, MAX_RENDER_SIDE, delete_pages, detect, image_to_pdf, is_blank, merge, page_count,
 	render_png, render_tiles, rotate, split, text_layer,
 };
 
@@ -539,6 +539,30 @@ fn text_layer_sends_scans_to_ocr() {
 		text_layer(&fixture.finish()).unwrap(),
 		[None, None, Some(sentence.to_string())]
 	);
+}
+
+#[test]
+fn only_a_page_that_shows_nothing_is_blank() {
+	assert!(is_blank(&text_pdf(&[""]), 1).unwrap());
+
+	let scan = |mark: fn(u32, u32) -> bool| {
+		let image = RgbImage::from_fn(620, 877, |x, y| {
+			let paper = 225 + ((x * 7 + y * 13) % 9) as u8;
+			let shadow = x < 8;
+			let speck = x == 300 && y % 200 == 0;
+			if shadow || speck || mark(x, y) {
+				Rgb([60, 60, 60])
+			} else {
+				Rgb([paper; 3])
+			}
+		});
+		image_to_pdf(&png_bytes(DynamicImage::ImageRgb8(image))).unwrap()
+	};
+	assert!(is_blank(&scan(|_, _| false), 1).unwrap(), "a white scan");
+	let sketch = |x: u32, y: u32| (200..320).contains(&x) && y.abs_diff(400 + x % 40) < 3;
+	assert!(!is_blank(&scan(sketch), 1).unwrap(), "a small sketch");
+	let photo = image_to_pdf(&png_bytes(DynamicImage::ImageRgb8(quadrants()))).unwrap();
+	assert!(!is_blank(&photo, 1).unwrap());
 }
 
 #[test]

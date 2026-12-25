@@ -291,7 +291,8 @@ async fn understand(
 	match content {
 		Content::Pdf { pdf, .. } => {
 			let (pages, thumbnails) = read_pages(app, pdf, language).await?;
-			let (plans, blank) = analyze(app, name, &pages, thumbnails, None, one_document).await?;
+			let mut plans = analyze(app, name, &pages, thumbnails, None, one_document).await?;
+			let blank = keep_pictures(pdf, &pages, &mut plans).await?;
 			Ok((pages, plans, blank))
 		}
 		Content::Text { extracted, .. } => {
@@ -307,9 +308,7 @@ async fn understand(
 				plan.tags.push(NO_TEXT_TAG.into());
 				vec![plan]
 			} else {
-				analyze(app, name, &pages, Vec::new(), Some(extracted), true)
-					.await?
-					.0
+				analyze(app, name, &pages, Vec::new(), Some(extracted), true).await?
 			};
 			plans.truncate(1);
 			plans[0].pages.clear();
@@ -442,8 +441,7 @@ fn plan(segment: Segment, count: u32) -> Plan {
 	}
 }
 
-/// What to file and how many blank pages to drop. Without a model, the whole file becomes
-/// one document named after the file. Pages without any text are shown to the model as a
+/// What to file. Without a model, the whole file becomes one document named after the file. Pages without any text are shown to the model as a
 /// photo. An analysis that keeps no page is an error: the file stays in the inbox.
 async fn analyze(
 	app: &App,
@@ -452,9 +450,9 @@ async fn analyze(
 	thumbnails: Vec<(u32, Vec<u8>)>,
 	extracted: Option<&Extracted>,
 	one_document: bool,
-) -> Result<(Vec<Plan>, usize)> {
+) -> Result<Vec<Plan>> {
 	if app.analyst().is_none() {
-		return Ok((vec![fallback(name, pages, extracted)], 0));
+		return Ok(vec![fallback(name, pages, extracted)]);
 	}
 	let photo = !thumbnails.is_empty() && pages.iter().all(|page| page.text.trim().is_empty());
 	let plans = plans(app, name, pages, thumbnails, one_document, photo).await?;
@@ -463,8 +461,45 @@ async fn analyze(
 			"the analysis of {name} kept no page"
 		)));
 	}
-	let kept: usize = plans.iter().map(|plan| plan.pages.len()).sum();
-	Ok((plans, pages.len().saturating_sub(kept)))
+	Ok(plans)
+}
+
+/// Takes back the pages the analysis left out as blank although they show something, such as
+/// a photo without a caption. Returns how many blank pages stay out.
+async fn keep_pictures(pdf: &Arc<Vec<u8>>, pages: &[Page], plans: &mut [Plan]) -> Result<usize> {
+	let mut blank = 0;
+	for page in pages {
+		let number = page.number;
+		if plans.iter().any(|plan| plan.pages.contains(&number)) {
+			continue;
+		}
+		let pdf = pdf.clone();
+		if tokio::task::spawn_blocking(move || violet_pdf::is_blank(&pdf, number)).await?? {
+			blank += 1;
+		} else {
+			tracing::info!(
+				page = number,
+				"a page left out as blank shows a picture, kept"
+			);
+			adopt(plans, number, pages.len() as u32);
+		}
+	}
+	Ok(blank)
+}
+
+/// Puts a page behind the closest earlier page that has a document, else before the closest
+/// later one.
+fn adopt(plans: &mut [Plan], page: u32, count: u32) {
+	let earlier = (1..page).rev().map(|neighbour| (neighbour, 1));
+	let later = (page + 1..=count).map(|neighbour| (neighbour, 0));
+	for (neighbour, offset) in earlier.chain(later) {
+		for plan in plans.iter_mut() {
+			if let Some(at) = plan.pages.iter().position(|known| *known == neighbour) {
+				plan.pages.insert(at + offset, page);
+				return;
+			}
+		}
+	}
 }
 
 /// The documents the model sees in the pages; none when it keeps no page.

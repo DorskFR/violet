@@ -1,6 +1,7 @@
 //! PDF operations on in-memory bytes. Pages are 1-based everywhere. Rendering uses hayro,
 //! editing uses lopdf; every edit returns a new, valid PDF and leaves the input untouched.
 
+mod blank;
 mod edit;
 mod quality;
 mod scan;
@@ -166,6 +167,15 @@ pub fn render_tiles(pdf: &[u8], page: u32, tile_pixels: u32) -> Result<Vec<Vec<u
 	let image = image::load_from_memory_with_format(&png, image::ImageFormat::Png)
 		.map_err(|e| Error::Image(e.to_string()))?;
 	tiles::split(&image, count)
+}
+
+/// Whether a page shows nothing but paper: no text, drawing or photo, apart from specks and
+/// the shadow a scanner leaves along the edges.
+pub fn is_blank(pdf: &[u8], page: u32) -> Result<bool> {
+	let png = render_png(pdf, page, blank::SIDE)?;
+	let image = image::load_from_memory_with_format(&png, image::ImageFormat::Png)
+		.map_err(|e| Error::Image(e.to_string()))?;
+	Ok(blank::is_blank(&image.to_rgb8()))
 }
 
 /// The text layer, one string per page. A page whose text is empty or mostly not printable

@@ -14,7 +14,7 @@
 		Text,
 		toasts,
 	} from '@dorsk/tsumikit';
-	import { untrack } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { resolve } from '$app/paths';
 	import {
 		ApiError,
@@ -32,8 +32,11 @@
 	import { m } from '#lib/paraglide/messages.js';
 	import {
 		chooseSettings,
+		forgetOpenScan,
 		hostLabel,
+		keepOpenScan,
 		MODE_LABEL,
+		openScan,
 		readSettings,
 		scannerKey,
 		scannerLabel,
@@ -42,6 +45,7 @@
 	import { canWrite, isAdmin } from '#lib/users';
 
 	const STORAGE = 'violet-scan';
+	const POLL_MS = 2000;
 	const uid = $props.id();
 
 	let discovery = $state<Discovery | null>(null);
@@ -60,6 +64,11 @@
 	let discardOpen = $state(false);
 
 	let optionsFor = '';
+	let left = false;
+
+	onDestroy(() => {
+		left = true;
+	});
 
 	const writer = $derived(canWrite(login.me));
 	const admin = $derived(isAdmin(login.me));
@@ -100,9 +109,31 @@
 		} catch {}
 	}
 
+	/** Shows the scan left open and waits for the page that was being scanned then. */
+	async function resume() {
+		current = await openScan(api.scanSession);
+		if (current?.scanning) void follow();
+	}
+
+	async function follow() {
+		scanning = true;
+		try {
+			while (current?.scanning) {
+				await new Promise((done) => setTimeout(done, POLL_MS));
+				if (left) return;
+				current = await openScan(api.scanSession);
+			}
+		} catch (e) {
+			toasts.error(errorMessage(e, m.scan_page_failed()));
+		} finally {
+			scanning = false;
+		}
+	}
+
 	async function load() {
 		refreshing = true;
 		try {
+			if (!discovery) await resume();
 			const found = await api.scanners();
 			discovery = found;
 			loadError = '';
@@ -178,10 +209,12 @@
 		try {
 			const open = current ?? (await api.startScan());
 			current = open;
+			keepOpenScan(open.id);
 			current = await api.scanPage(open.id, request);
 			remember();
 		} catch (e) {
 			if (e instanceof ApiError && e.status === 404 && current && (await ended(current.id))) {
+				forgetOpenScan(current.id);
 				current = null;
 				toasts.error(m.scan_session_ended());
 			} else {
@@ -196,7 +229,9 @@
 		if (!current) return;
 		finishing = true;
 		try {
-			const done = await api.finishScan(current.id);
+			const { id } = current;
+			const done = await api.finishScan(id);
+			forgetOpenScan(id);
 			current = null;
 			toasts.ok(m.scan_finished({ pages: pageCount(done.pages), file: fileName(done.file) }));
 		} catch (e) {
@@ -211,11 +246,14 @@
 		const id = current.id;
 		try {
 			await api.discardScan(id);
+			forgetOpenScan(id);
 			current = null;
 			toasts.ok(m.scan_discarded());
 		} catch (e) {
-			if (e instanceof ApiError && e.status === 404) current = null;
-			else toasts.error(errorMessage(e, m.scan_discard_failed()));
+			if (e instanceof ApiError && e.status === 404) {
+				forgetOpenScan(id);
+				current = null;
+			} else toasts.error(errorMessage(e, m.scan_discard_failed()));
 		}
 	}
 </script>

@@ -78,9 +78,11 @@ export type SearchParams = {
 	tag?: string[];
 	from?: string;
 	to?: string;
-	/** Minor units. */
+	/** Minor units, or what `unit` says. */
 	min?: number;
 	max?: number;
+	/** Thousandths of the major unit, to compare amounts of any currency. */
+	unit?: 'thousandth';
 	currency?: string;
 	limit?: number;
 	offset?: number;
@@ -178,6 +180,7 @@ export function searchQuery(params: SearchParams): string {
 	set('to', params.to);
 	set('min', params.min);
 	set('max', params.max);
+	set('unit', params.unit);
 	set('currency', params.currency);
 	set('limit', params.limit);
 	set('offset', params.offset);

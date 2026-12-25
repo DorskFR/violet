@@ -13,10 +13,11 @@
 		Text,
 		Timestamp,
 	} from '@dorsk/tsumikit';
+	import { untrack } from 'svelte';
 	import { resolve } from '$app/paths';
-	import { type Document, type DocumentPatch, type Facets, fileUrl } from '#lib/api';
+	import { type Document, type DocumentPatch, type Facets, fileUrl, type Sidecar } from '#lib/api';
 	import { currencyChoices, fileName, formatAmount, formatBytes, formatDate, pageCount } from '#lib/format';
-	import { type Draft, type DraftErrors, draftOf, factLabel, patchOf } from '#lib/metadata';
+	import { type Draft, type DraftErrors, draftOf, factLabel, patchOf, rebase } from '#lib/metadata';
 	import { EMPTY_FILTERS, filtersHref } from '#lib/query';
 	import { m } from '#lib/paraglide/messages.js';
 
@@ -34,6 +35,7 @@
 	const sidecar = $derived(doc.sidecar);
 
 	let draft = $state<Draft | null>(null);
+	let base: Sidecar | null = null;
 	let errors = $state<DraftErrors>({});
 	let saving = $state(false);
 	let failure = $state('');
@@ -43,9 +45,19 @@
 
 	function edit() {
 		draft = draftOf(sidecar);
+		base = sidecar;
 		errors = {};
 		failure = '';
 	}
+
+	$effect(() => {
+		const now = sidecar;
+		untrack(() => {
+			if (!draft || !base || base === now) return;
+			draft = rebase(draft, base, now);
+			base = now;
+		});
+	});
 
 	async function save(e: SubmitEvent) {
 		e.preventDefault();

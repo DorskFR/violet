@@ -1,6 +1,6 @@
 import { m } from '#lib/paraglide/messages.js';
 import type { SearchParams, Understood, UnderstoodTerm } from './api';
-import { formatAmount, isIsoDate, parseAmount } from './format';
+import { formatAmount, isIsoDate, parseAmount, parseThousandths } from './format';
 
 /** The search screen's state, as kept in the address bar. Amounts are major units as typed. */
 export type Filters = {
@@ -67,8 +67,11 @@ export function filtersHref(filters: Filters, pathname = '/'): string {
 
 export function toSearchParams(filters: Filters, limit: number, offset: number): SearchParams {
 	const currency = filters.currency || undefined;
-	const min = parseAmount(filters.min, currency);
-	const max = parseAmount(filters.max, currency);
+	const amount = (text: string) =>
+		currency ? parseAmount(text, currency) : parseThousandths(text);
+	const min = amount(filters.min);
+	const max = amount(filters.max);
+	const filtered = min !== null || max !== null;
 	return {
 		q: filters.q.trim() || undefined,
 		area: filters.area || undefined,
@@ -79,7 +82,8 @@ export function toSearchParams(filters: Filters, limit: number, offset: number):
 		to: filters.to || undefined,
 		min: min ?? undefined,
 		max: max ?? undefined,
-		currency: min !== null || max !== null ? currency : undefined,
+		unit: filtered && !currency ? 'thousandth' : undefined,
+		currency: filtered ? currency : undefined,
 		limit,
 		offset,
 	};

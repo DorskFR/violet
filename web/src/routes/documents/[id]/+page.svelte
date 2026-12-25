@@ -31,6 +31,7 @@
 	import MetadataPanel from '#lib/components/MetadataPanel.svelte';
 	import PageView from '#lib/components/PageView.svelte';
 	import SplitDialog from '#lib/components/SplitDialog.svelte';
+	import { changeDocument } from '#lib/document';
 	import { fileName, formatDate } from '#lib/format';
 	import { revision } from '#lib/library';
 	import { m } from '#lib/paraglide/messages.js';
@@ -42,13 +43,14 @@
 	let facets = $state<Facets | null>(null);
 	let problem = $state<{ missing: boolean; message: string } | null>(null);
 	let textPages = $state<number[]>([]);
-	let busy = $state(false);
+	let changing = $state<string[]>([]);
 	let splitting = $state(false);
 	let merging = $state(false);
 	let deleting = $state(false);
 	let deletingPage = $state<number | null>(null);
 	let confirmPage = $state(false);
 
+	const busy = $derived(changing.includes(id));
 	const sidecar = $derived(doc?.sidecar);
 	const pages = $derived(sidecar?.pages ?? []);
 	const version = $derived(sidecar?.sha256.slice(0, 12) ?? '');
@@ -107,30 +109,39 @@
 		else await goto(resolve('/documents/[id]', { id: target }));
 	};
 
+	const change = (action: (target: string) => Promise<Changed<Document>>) =>
+		changeDocument(
+			id,
+			() => id,
+			action,
+			(changed) => {
+				doc = changed;
+				textPages = textPages.filter((n) => n <= changed.sidecar.pages.length);
+			},
+		);
+
 	async function save(patch: DocumentPatch) {
-		const { entry, ...saved } = await api.update(id, patch);
-		doc = saved;
+		const entry = await change((target) => api.update(target, patch));
 		loadFacets();
 		announce(undoable, m.document_saved(), entry, refresh);
 	}
 
-	async function run(action: () => Promise<Changed<Document>>, done: string) {
-		busy = true;
+	async function run(action: (target: string) => Promise<Changed<Document>>, done: string) {
+		const target = id;
+		changing = [...changing, target];
 		try {
-			const { entry, ...edited } = await action();
-			doc = edited;
-			textPages = textPages.filter((n) => n <= edited.sidecar.pages.length);
+			const entry = await change(action);
 			announce(undoable, done, entry, refresh);
 		} catch (e) {
 			toasts.error(errorMessage(e, m.document_change_failed()));
 		} finally {
-			busy = false;
+			changing = changing.filter((other) => other !== target);
 		}
 	}
 
 	const rotate = (numbers: number[], degrees: 90 | 270) =>
 		run(
-			() => api.rotate(id, numbers, degrees),
+			(target) => api.rotate(target, numbers, degrees),
 			numbers.length === 1
 				? m.document_page_rotated({ page: String(numbers[0]) })
 				: m.document_all_pages_rotated(),
@@ -138,16 +149,16 @@
 
 	async function readAgain() {
 		toasts.show(m.document_reading_again(), { tone: 'info' });
-		await run(() => api.reanalyze(id), m.document_read_again_done());
+		await run((target) => api.reanalyze(target), m.document_read_again_done());
 		loadFacets();
 	}
 
 	async function deletePage() {
 		const n = deletingPage;
 		if (n === null) return;
-		const { entry, ...edited } = await api.deletePages(id, [n]);
-		doc = edited;
-		textPages = [];
+		const target = id;
+		const entry = await change(() => api.deletePages(target, [n]));
+		if (target === id) textPages = [];
 		announce(undoable, m.document_page_deleted({ page: n }), entry, refresh);
 	}
 

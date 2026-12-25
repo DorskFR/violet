@@ -37,6 +37,22 @@ export function draftOf(sidecar: Sidecar): Draft {
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
+/** `draft`, begun on `before`, moved onto `now`: what was not edited takes the new values. */
+export function rebase(draft: Draft, before: Sidecar, now: Sidecar): Draft {
+	const [begun, current] = [draftOf(before), draftOf(now)];
+	const pick = <K extends keyof Draft>(key: K): Draft[K] =>
+		same(draft[key], begun[key]) ? current[key] : draft[key];
+	return {
+		title: pick('title'),
+		area: pick('area'),
+		doc_type: pick('doc_type'),
+		issuer: pick('issuer'),
+		date: pick('date'),
+		tags: pick('tags'),
+		facts: pick('facts'),
+	};
+}
+
 /** The fields of `draft` that differ from `sidecar`, or the reasons it cannot be saved. */
 export function patchOf(
 	sidecar: Sidecar,

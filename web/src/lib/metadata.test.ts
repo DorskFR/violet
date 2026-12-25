@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Sidecar } from './api';
-import { draftOf, factLabel, patchOf } from './metadata';
+import { draftOf, factLabel, patchOf, rebase } from './metadata';
 
 const sidecar: Sidecar = {
 	version: 1,
@@ -57,6 +57,23 @@ describe('draft', () => {
 			tags: ['医療費', 'tax', '2026'],
 			facts: [{ key: 'total', value: '2,500', amount_minor: 2500, currency: 'JPY' }],
 		});
+	});
+
+	it('keeps only what was edited when the document changes under an open form', () => {
+		const reread: Sidecar = {
+			...sidecar,
+			title: 'Pharmacy receipt',
+			area: 'Medicine',
+			doc_type: 'invoice',
+			issuer: 'Sakura Pharmacy',
+			date: '2026-11-05',
+			tags: ['new'],
+			facts: [{ key: 'total', value: '980円', amount_minor: 980, currency: 'JPY' }],
+		};
+		const draft = { ...draftOf(sidecar), tags: '医療費, tax, 2026' };
+		const moved = rebase(draft, sidecar, reread);
+		expect(moved).toEqual({ ...draftOf(reread), tags: '医療費, tax, 2026' });
+		expect(patchOf(reread, moved).patch).toEqual({ tags: ['医療費', 'tax', '2026'] });
 	});
 
 	it('explains what blocks a save', () => {
