@@ -35,13 +35,14 @@ const ISO_4217: &[&str] = &[
 	"VUV", "WST", "XAF", "XCD", "XOF", "XPF", "YER", "ZAR", "ZMW",
 ];
 /// Other names of a currency, lowercase, with the code they stand for.
-const ALIASES: [(&str, &str); 22] = [
+const ALIASES: [(&str, &str); 23] = [
 	("円", "JPY"),
 	("¥", "JPY"),
 	("yen", "JPY"),
 	("日本円", "JPY"),
 	("$", "USD"),
 	("us$", "USD"),
+	("nt$", "TWD"),
 	("€", "EUR"),
 	("euro", "EUR"),
 	("euros", "EUR"),
@@ -59,7 +60,7 @@ const ALIASES: [(&str, &str); 22] = [
 	("sfr", "CHF"),
 	("₹", "INR"),
 ];
-const DOLLARS: [&str; 6] = ["USD", "CAD", "AUD", "NZD", "SGD", "HKD"];
+const DOLLARS: [&str; 7] = ["USD", "CAD", "AUD", "NZD", "SGD", "HKD", "TWD"];
 const COUNTERS: &str = "年月日時分秒%個枚点回件名人歳台本冊号番階泊度";
 const NEGATIVE: [char; 5] = ['-', '\u{2212}', '\u{2013}', '▲', '△'];
 
@@ -71,6 +72,23 @@ pub(crate) fn decimals(currency: &str) -> u32 {
 	} else {
 		2
 	}
+}
+
+/// The currencies whose minor unit is not a hundredth, with the digits it takes. The UI is
+/// given this table: a browser's own differs, for TWD among others.
+pub fn currency_digits() -> impl Iterator<Item = (&'static str, u32)> {
+	let none = ZERO_DECIMALS.into_iter().map(|code| (code, 0));
+	none.chain(THREE_DECIMALS.into_iter().map(|code| (code, 3)))
+}
+
+/// Whether a `$` in the text is the one of `NT$`.
+fn has_taiwan_dollar(text: &str) -> bool {
+	text.match_indices('$').any(|(at, _)| {
+		text[..at]
+			.rsplit(|c: char| !c.is_ascii_alphabetic())
+			.next()
+			.is_some_and(|word| word.eq_ignore_ascii_case("NT"))
+	})
 }
 
 /// An ISO 4217 code, or a name or sign of one (`円`, `¥`, `yen`, `€`, `CFP`), as the upper-case
@@ -120,6 +138,9 @@ pub(crate) fn currencies_in(text: &str) -> Vec<String> {
 	}
 	if lower.contains('£') {
 		add(&mut found, "GBP");
+	}
+	if has_taiwan_dollar(&folded) {
+		add(&mut found, "TWD");
 	}
 	if lower.contains('$') && !found.iter().any(|code| DOLLARS.contains(&code.as_str())) {
 		add(&mut found, "USD");
@@ -357,6 +378,9 @@ fn detect_currency(before: &str, after: &str, hint: Option<&str>) -> Option<Stri
 	if around.contains('¥') {
 		return Some(if hint == Some("CNY") { "CNY" } else { "JPY" }.into());
 	}
+	if has_taiwan_dollar(&around) {
+		return Some("TWD".into());
+	}
 	if around.contains('$') {
 		return Some(
 			hint.filter(|code| DOLLARS.contains(code))
@@ -433,6 +457,11 @@ mod tests {
 			("$10", Some("CAD"), 1_000, "CAD"),
 			("US$ 10.00", None, 1_000, "USD"),
 			("USD 12.50", None, 1_250, "USD"),
+			("NT$1,200", Some("TWD"), 1_200, "TWD"),
+			("NT$ 1,200", None, 1_200, "TWD"),
+			("1,200", Some("NT$"), 1_200, "TWD"),
+			("$1,200", Some("TWD"), 1_200, "TWD"),
+			("Amount$12.50", None, 1_250, "USD"),
 			("12.50 EUR", None, 1_250, "EUR"),
 			("€1.234,56", None, 123_456, "EUR"),
 			("1.234,56 €", None, 123_456, "EUR"),
@@ -499,6 +528,7 @@ mod tests {
 		);
 		assert_eq!(named("合計 12,340円"), ["JPY"]);
 		assert_eq!(named("Total $12.00"), ["USD"]);
+		assert_eq!(named("Total NT$1,200"), ["TWD"]);
 		assert_eq!(named("Total CAD 12.00 ($)"), ["CAD"]);
 		assert_eq!(
 			named("Consommation 350 KWH, puissance 6 KVA"),

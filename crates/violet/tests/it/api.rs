@@ -206,6 +206,9 @@ async fn search_and_facets() {
 		("to=2023%E5%B9%B412%E6%9C%8831%E6%97%A5", 1),
 		("min=1000&max=1500&currency=jpy", 2),
 		("min=1201", 0),
+		("min=1200000&max=1200000&unit=thousandth", 2),
+		("min=1200&max=1200&unit=thousandth", 0),
+		("min=1200&max=1200&unit=minor", 2),
 		("limit=1&offset=1", 2),
 		("q=&area=", 2),
 		("unknown=1", 2),
@@ -221,6 +224,10 @@ async fn search_and_facets() {
 	);
 	error(
 		&api.get("/api/search?from=someday").await,
+		StatusCode::BAD_REQUEST,
+	);
+	error(
+		&api.get("/api/search?min=1&unit=cent").await,
 		StatusCode::BAD_REQUEST,
 	);
 

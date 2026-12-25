@@ -34,6 +34,9 @@ pub struct Query {
 	/// Bounds on any fact amount in minor units (any currency unless `currency` is set).
 	pub amount_min: Option<i64>,
 	pub amount_max: Option<i64>,
+	/// When set, the bounds are thousandths of the major unit instead, so that amounts of any
+	/// currency compare: the digits of the minor unit of each currency where it is no hundredth.
+	pub minor_digits: Option<Vec<(&'static str, u32)>>,
 	pub currency: Option<String>,
 	/// The month of the document date, 1 to 12, in any year.
 	pub month: Option<u32>,
@@ -203,9 +206,9 @@ const DIACRITICS: &[(&str, char)] = &[
 	("ýÿŷ", 'y'),
 	("źżž", 'z'),
 ];
-/// The migration that replaced the single trigram table; it refills the text from the stored
-/// sidecars so an upgraded library needs no reindex.
-const TEXT_SCHEMA: usize = 3;
+/// The migrations that replaced the single trigram table and then parted CJK from other words;
+/// both refill the text from the stored sidecars so an upgraded library needs no reindex.
+const TEXT_SCHEMAS: [usize; 2] = [3, 7];
 /// The migrations that added near-duplicates and then flagged identical files; both find them
 /// among the stored sidecars.
 const DUPLICATES_SCHEMAS: [usize; 2] = [4, 5];
@@ -314,6 +317,7 @@ const MIGRATIONS: &[&str] = &[
 	);
 	CREATE TABLE connector_files (sha256 TEXT PRIMARY KEY, hint TEXT NOT NULL);
 ",
+	"DELETE FROM words; DELETE FROM grams; DELETE FROM texts;",
 ];
 
 const HIT_COLUMNS: &str = "d.id, d.path, d.title, d.area, d.doc_type, d.issuer, d.date, \
@@ -725,7 +729,7 @@ fn migrate(conn: &mut Connection) -> crate::Result<()> {
 	for (done, sql) in MIGRATIONS.iter().enumerate().skip(version) {
 		let tx = conn.transaction()?;
 		tx.execute_batch(sql)?;
-		if done + 1 == TEXT_SCHEMA {
+		if TEXT_SCHEMAS.contains(&(done + 1)) {
 			refill_text(&tx)?;
 		}
 		if DUPLICATES_SCHEMAS.contains(&(done + 1)) {
@@ -885,7 +889,7 @@ fn insert_text(conn: &Connection, id: &str, sidecar: &crate::Sidecar) -> crate::
 	)?;
 	let mut texts = conn.prepare_cached("INSERT INTO texts (doc_id, row) VALUES (?1, ?2)")?;
 	for (page, meta, body) in &rows {
-		let row = words.insert(params![id, page, meta, body])?;
+		let row = words.insert(params![id, page, parted(meta), parted(body)])?;
 		grams.execute(params![row, id, page, meta, body])?;
 		texts.execute(params![id, row])?;
 	}
@@ -959,11 +963,28 @@ fn filter_sql(query: &Query, groups: &[Vec<Term>], any: bool) -> (String, Vec<Va
 	}
 	if query.amount_min.is_some() || query.amount_max.is_some() || query.currency.is_some() {
 		let mut fact = vec!["f.doc_id = d.id AND f.amount_minor IS NOT NULL".to_string()];
+		let amount = match &query.minor_digits {
+			Some(currencies) => {
+				let factors: String = currencies
+					.iter()
+					.map(|(code, digits)| {
+						let factor = 10_i64.pow(3_u32.saturating_sub(*digits));
+						format!("WHEN {} THEN {factor} ", bind((*code).to_string().into()))
+					})
+					.collect();
+				if factors.is_empty() {
+					"f.amount_minor * 10".to_string()
+				} else {
+					format!("f.amount_minor * CASE f.currency COLLATE NOCASE {factors}ELSE 10 END")
+				}
+			}
+			None => "f.amount_minor".to_string(),
+		};
 		if let Some(min) = query.amount_min {
-			fact.push(format!("f.amount_minor >= {}", bind(min.into())));
+			fact.push(format!("{amount} >= {}", bind(min.into())));
 		}
 		if let Some(max) = query.amount_max {
-			fact.push(format!("f.amount_minor <= {}", bind(max.into())));
+			fact.push(format!("{amount} <= {}", bind(max.into())));
 		}
 		if let Some(currency) = &query.currency {
 			fact.push(format!(
@@ -1239,18 +1260,39 @@ fn fold_char(c: char) -> char {
 		.map_or(lower, |(_, base)| *base)
 }
 
-/// Runs of letters and digits, as the unicode61 tokenizer splits them.
+/// Whether a word ends between two characters because only one of them is CJK.
+fn parts(before: char, after: char) -> bool {
+	before.is_alphanumeric() && after.is_alphanumeric() && is_cjk(before) != is_cjk(after)
+}
+
+/// The text with a space where CJK touches other letters or digits: the unicode61 tokenizer
+/// would read `NTT東日本` as one word.
+fn parted(text: &str) -> String {
+	let mut out = String::with_capacity(text.len());
+	let mut before = None;
+	for c in text.chars() {
+		if before.is_some_and(|before| parts(before, c)) {
+			out.push(' ');
+		}
+		out.push(c);
+		before = Some(c);
+	}
+	out
+}
+
+/// Runs of letters and digits, as the unicode61 tokenizer splits them in a [`parted`] text.
 pub(crate) fn tokens(chars: &[char]) -> Vec<(usize, usize)> {
 	let mut spans = Vec::new();
 	let mut start = None;
-	for (at, c) in chars.iter().enumerate() {
-		match (c.is_alphanumeric(), start) {
-			(true, None) => start = Some(at),
-			(false, Some(from)) => {
-				spans.push((from, at));
-				start = None;
-			}
-			_ => {}
+	for (at, &c) in chars.iter().enumerate() {
+		if let Some(from) = start
+			&& (!c.is_alphanumeric() || parts(chars[at - 1], c))
+		{
+			spans.push((from, at));
+			start = None;
+		}
+		if start.is_none() && c.is_alphanumeric() {
+			start = Some(at);
 		}
 	}
 	if let Some(from) = start {
@@ -2075,6 +2117,37 @@ mod tests {
 	}
 
 	#[test]
+	fn amount_bounds_in_thousandths_compare_across_currencies() {
+		let (_dir, mut index) = index();
+		for (title, minor, currency) in [
+			("Euro bill", 15_000, "EUR"),
+			("Euro coin", 150, "EUR"),
+			("Yen receipt", 150, "JPY"),
+			("Dinar invoice", 150_000, "kwd"),
+		] {
+			let mut paper = doc(title, "Shopping", None, &["paper"]);
+			paper.facts = vec![amount("total", minor, currency)];
+			add(&mut index, &paper);
+		}
+		let run = |min, max| {
+			sorted(titles(
+				&index,
+				&Query {
+					amount_min: Some(min),
+					amount_max: Some(max),
+					minor_digits: Some(vec![("JPY", 0), ("KWD", 3)]),
+					..Query::default()
+				},
+			))
+		};
+		assert_eq!(
+			run(100_000, 200_000),
+			["Dinar invoice", "Euro bill", "Yen receipt"]
+		);
+		assert_eq!(run(1_500, 1_500), ["Euro coin"]);
+	}
+
+	#[test]
 	fn facets_count_values() {
 		let (_dir, mut index) = index();
 		corpus(&mut index);
@@ -2680,6 +2753,50 @@ mod tests {
 	}
 
 	#[test]
+	fn a_word_or_number_against_cjk_is_a_word_of_its_own() {
+		let (_dir, mut index) = index();
+		for (title, page) in [
+			("mobile", "株式会社NTTドコモ"),
+			("east", "NTT東日本"),
+			("total", "合計12,300円"),
+			("number", "請求書番号INV-4411です"),
+			("shop", "Carrefour"),
+		] {
+			add(&mut index, &doc(title, "A", None, &[page]));
+		}
+		let found = |query: &str| sorted(titles(&index, &text(query)));
+		assert_eq!(found("NTT"), ["east", "mobile"]);
+		assert_eq!(found("12,300"), ["total"]);
+		assert_eq!(found("INV-4411"), ["number"]);
+		assert_eq!(found("NTTドコモ"), ["mobile"]);
+		assert!(found("car").is_empty());
+		assert_eq!(
+			index.search(&text("ntt 東日本")).unwrap().hits[0]
+				.snippet
+				.as_deref(),
+			Some("<mark>NTT東日本</mark>")
+		);
+	}
+
+	#[test]
+	fn upgrading_the_schema_parts_cjk_from_other_words() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join(".index.sqlite");
+		{
+			let mut index = Index::open(&path).unwrap();
+			add(&mut index, &doc("Phone", "A", None, &["NTT東日本"]));
+			let conn = index.connection();
+			conn.execute("UPDATE words SET body = 'NTT東日本'", [])
+				.unwrap();
+			conn.pragma_update(None, "user_version", TEXT_SCHEMAS[1] as i64 - 1)
+				.unwrap();
+			assert!(titles(&index, &text("NTT")).is_empty());
+		}
+		let index = Index::open(&path).unwrap();
+		assert_eq!(titles(&index, &text("NTT")), ["Phone"]);
+	}
+
+	#[test]
 	fn upgrading_the_schema_refills_the_text_from_the_sidecars() {
 		let dir = tempfile::tempdir().unwrap();
 		let path = dir.path().join(".index.sqlite");
@@ -2687,10 +2804,10 @@ mod tests {
 		s.issuer = Some("DGFiP".into());
 		{
 			let conn = Connection::open(&path).unwrap();
-			for sql in &MIGRATIONS[..TEXT_SCHEMA - 1] {
+			for sql in &MIGRATIONS[..TEXT_SCHEMAS[0] - 1] {
 				conn.execute_batch(sql).unwrap();
 			}
-			conn.pragma_update(None, "user_version", TEXT_SCHEMA as i64 - 1)
+			conn.pragma_update(None, "user_version", TEXT_SCHEMAS[0] as i64 - 1)
 				.unwrap();
 			conn.execute(
 				"INSERT INTO documents (id, path, title, area, doc_type, sha256, pages,

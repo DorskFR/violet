@@ -116,9 +116,15 @@ fn render() -> String {
 		scan::ScanRequest,
 		scan::Finished,
 	);
+	let digits: Vec<String> = violet_model::currency_digits()
+		.map(|(code, digits)| format!("{code}: {digits}"))
+		.collect();
 	format!(
-		"// Generated from the Rust structs: UPDATE_BINDINGS=1 cargo test -p violet --lib bindings\n{}",
-		types.concat()
+		"// Generated from the Rust structs: UPDATE_BINDINGS=1 cargo test -p violet --lib bindings\n\
+		 {}\n/**\n * Digits of the minor unit of a currency; 2 for any other.\n */\n\
+		 export const CURRENCY_DIGITS: Record<string, number> = {{ {} }};\n",
+		types.concat(),
+		digits.join(", ")
 	)
 }
 

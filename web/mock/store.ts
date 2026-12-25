@@ -15,6 +15,7 @@ import type {
 	Sidecar,
 	Status,
 } from '../src/lib/api.ts';
+import { CURRENCY_DIGITS } from '../src/lib/api-types.ts';
 import { buildLibrary, libraryPath, type MockDocument, sha, uuid } from './fixtures.ts';
 
 export class MockError extends Error {
@@ -267,6 +268,8 @@ export class MockStore {
 		const tags = params.getAll('tag');
 		const num = (key: string) => (params.has(key) ? Number(params.get(key)) : null);
 		const [min, max, currency] = [num('min'), num('max'), get('currency')];
+		const scaled = (minor: number, code: string | null) =>
+			get('unit') === 'thousandth' ? minor * 10 ** (3 - (CURRENCY_DIGITS[code ?? ''] ?? 2)) : minor;
 		const matches: { doc: MockDocument; snippet: string | null }[] = [];
 		for (const doc of this.docs.values()) {
 			const s = doc.sidecar;
@@ -281,8 +284,8 @@ export class MockStore {
 					(f) =>
 						f.amount_minor !== null &&
 						(!currency || f.currency === currency) &&
-						(min === null || f.amount_minor >= min) &&
-						(max === null || f.amount_minor <= max),
+						(min === null || scaled(f.amount_minor, f.currency) >= min) &&
+						(max === null || scaled(f.amount_minor, f.currency) <= max),
 				);
 				if (!hit) continue;
 			}

@@ -474,3 +474,8 @@ export type ScanSession = { id: string, pages: Array<ScanPage>, bytes: number, s
 export type ScanRequest = { host: string, device: string, resolution?: number, mode?: ScanMode, source?: string, };
 
 export type ScanFinished = { file: string, pages: number, };
+
+/**
+ * Digits of the minor unit of a currency; 2 for any other.
+ */
+export const CURRENCY_DIGITS: Record<string, number> = { JPY: 0, KRW: 0, VND: 0, CLP: 0, ISK: 0, HUF: 0, TWD: 0, XAF: 0, XOF: 0, XPF: 0, BHD: 3, KWD: 3, OMR: 3, JOD: 3, TND: 3 };

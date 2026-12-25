@@ -54,6 +54,10 @@ added. A run that fails is tried again after 30 seconds,
 then twice as long each time, up to every 6 hours, until one succeeds; the schedule counts from
 there. `POST /api/connectors/:name/run`, or Run now in the settings, runs it at once.
 
+violet sends no notices itself. A run that ends with the connector waiting for a login, and every
+failed run once it has failed for over an hour, logs `connector stopped` with its name: that is
+the line to alert on.
+
 ## Signing in
 
 This is for sites. A mailbox signs in with its username and password at each run, is never

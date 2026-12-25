@@ -139,6 +139,41 @@ async fn a_page_with_a_little_text_is_never_dropped_as_blank() {
 }
 
 #[tokio::test]
+async fn a_page_that_only_shows_a_picture_is_never_dropped_as_blank() {
+	let fake = Fake::start(|body| {
+		if is_ocr(body) {
+			return (200, "[BLANK]".into());
+		}
+		analysis(
+			vec![segment(&[1], "Contract", "Work", "Acme", "2022-05-06")],
+			&[2, 3],
+		)
+	})
+	.await;
+	let harness = Harness::new(fake.models());
+	let drawing = violet_pdf::render_png(&text_pdf(&[&"#".repeat(30)]), 1, 600).unwrap();
+	let pdf = violet_pdf::merge(&[
+		&text_pdf(&["Service contract between Acme and the tenant"]),
+		&violet_pdf::image_to_pdf(&drawing).unwrap(),
+		&text_pdf(&[""]),
+	])
+	.unwrap();
+	harness.one("contract.pdf", &pdf).await;
+	let (path, sidecar) = harness.documents().remove(0);
+	assert_eq!(sidecar.sources[0].pages, [1, 2]);
+	assert_eq!(sidecar.pages.len(), 2);
+	assert!(
+		harness
+			.last_entry()
+			.summary
+			.ends_with(", dropped 1 blank page"),
+		"{} {}",
+		path.display(),
+		harness.last_entry().summary
+	);
+}
+
+#[tokio::test]
 async fn each_library_has_its_inbox_watched_while_its_user_is_there() {
 	use violet::auth::{Role, User};
 	use violet::users::{self, NO_CHECK};

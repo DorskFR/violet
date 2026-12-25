@@ -81,6 +81,8 @@ struct Seen {
 	failed: Vec<MailKey>,
 	/// Failed before, and not due again yet.
 	resting: HashSet<MailKey>,
+	/// The day before the last run that succeeded, as days are those of the mail server.
+	succeeded: Option<time::Date>,
 }
 
 /// Syncs one mailbox now: takes what its rules match and is not handled yet into the inbox.
@@ -93,9 +95,16 @@ pub async fn sync(app: &Arc<App>, mailbox: &Mailbox, still: Still<'_>) -> anyhow
 	let mut session = Session::connect(mailbox).await?;
 	let mut seen = {
 		let (name, now) = (mailbox.name.clone(), app.now());
-		let resting = blocking(app, move |app| Ok(app.state.mail_resting(&name, now)?)).await?;
+		let (resting, last_success) = blocking(app, move |app| {
+			let last_success = app.state.connectors().run(&name)?.last_success;
+			Ok((app.state.mail_resting(&name, now)?, last_success))
+		})
+		.await?;
 		Seen {
 			resting,
+			succeeded: last_success
+				.and_then(|at| time::OffsetDateTime::from_unix_timestamp(at).ok())
+				.and_then(|at| at.date().previous_day()),
 			..Seen::default()
 		}
 	};
@@ -127,9 +136,12 @@ pub async fn sync(app: &Arc<App>, mailbox: &Mailbox, still: Still<'_>) -> anyhow
 	Ok(report)
 }
 
-fn criteria(rule: &Rule, today: time::Date) -> Criteria {
+/// What the rule searches for: mails of its last `max_age_days`, or since the last run that
+/// succeeded when that is longer ago, so that an outage leaves no gap.
+fn criteria(rule: &Rule, today: time::Date, succeeded: Option<time::Date>) -> Criteria {
+	let oldest = today.checked_sub(time::Duration::days(i64::from(rule.max_age_days)));
 	Criteria {
-		since: today.checked_sub(time::Duration::days(i64::from(rule.max_age_days))),
+		since: oldest.map(|oldest| succeeded.map_or(oldest, |day| oldest.min(day))),
 		from: rule.from.clone(),
 		to: rule.to.clone(),
 		subject: rule.subject.clone(),
@@ -157,8 +169,24 @@ async fn sync_rule(
 	seen: &mut Seen,
 ) -> anyhow::Result<()> {
 	let uidvalidity = session.select(&rule.folder).await?;
-	let criteria = criteria(rule, app.now().date());
+	let criteria = criteria(rule, app.now().date(), seen.succeeded);
 	let mut uids = session.search(&criteria).await?;
+	if let Some(since) = seen.succeeded
+		&& (criteria.unseen || criteria.unflagged)
+	{
+		// The owner reading or starring a new mail sets the same mark as taking it does.
+		let marked_or_not = Criteria {
+			since: Some(since),
+			unseen: false,
+			unflagged: false,
+			..criteria.clone()
+		};
+		for uid in session.search(&marked_or_not).await? {
+			if !uids.contains(&uid) {
+				uids.push(uid);
+			}
+		}
+	}
 	let failed = {
 		let (name, folder) = (mailbox.name.clone(), rule.folder.clone());
 		blocking(app, move |app| {
@@ -177,6 +205,8 @@ async fn sync_rule(
 		let whatever_the_age = Criteria {
 			since: None,
 			uids: uids_asked.to_vec(),
+			unseen: false,
+			unflagged: false,
 			..criteria.clone()
 		};
 		uids.extend(session.search(&whatever_the_age).await?);
@@ -361,8 +391,9 @@ pub fn view(app: &App) -> Result<MailView> {
 }
 
 /// Runs the mailbox of a handled mail again, which takes the mail if a rule still matches it,
-/// however old it is by now. A mail that was taken is forgotten, and found again only while it
-/// is unmarked and young enough for the rule.
+/// however old it is by now. A mail that was taken is forgotten, and found again only while the
+/// rule still finds it: unmarked and young enough, or with the action `seen` or `flag` one that
+/// came since the last run.
 pub fn reprocess(app: &App, id: i64) -> Result<ProcessedMail> {
 	let gone = || Error::NotFound(format!("processed mail {id}"));
 	let mail = app.state.mail_retry(id)?.ok_or_else(gone)?;

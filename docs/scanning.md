@@ -188,4 +188,5 @@ installed.
 A session holds at most 100 pages and 256 MB, for one hour after its last page; a page may
 take 160 MB as it comes from the scanner and up to ten minutes. Sessions live in memory: a
 restart drops the pages not yet sent to the inbox. Gray and colour pages are stored as JPEG,
-lineart as 1-bit images, each page of the PDF the size it was scanned at.
+lineart as 1-bit images, each page of the PDF the size it was scanned at. The browser remembers
+its open scan: leaving the Scan page and coming back within the hour shows the pages again.

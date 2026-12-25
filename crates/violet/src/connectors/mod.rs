@@ -44,6 +44,8 @@ const MAX_DOCUMENT_BYTES: usize = 100 * 1024 * 1024;
 const CODE_WAIT: Duration = Duration::from_secs(15 * 60);
 const RECHECK: Duration = Duration::from_secs(10 * 60);
 const ITEMS_SHOWN: usize = 50;
+/// With the backoff, the failures in a row that take a bit over an hour.
+const LASTING_FAILURES: u32 = 8;
 const MAX_CODE_CHARS: usize = 64;
 const NEEDS_LOGIN: &str = "the site asks for a code; connect from the settings";
 const NEEDS_CODE: &str = "a sign-in is waiting for its code";
@@ -762,7 +764,14 @@ impl Connectors {
 		})
 	}
 
-	fn finish(&self, slot: &Slot, config: &Arc<ConnectorConfig>, outcome: &anyhow::Result<Report>) {
+	/// Records how a run ended. True when the connector brings nothing until somebody looks at
+	/// it: it waits for a login, or has kept failing.
+	fn finish(
+		&self,
+		slot: &Slot,
+		config: &Arc<ConnectorConfig>,
+		outcome: &anyhow::Result<Report>,
+	) -> bool {
 		let name = &config.name;
 		let now = self.clock.now();
 		let (error, report) = match outcome {
@@ -771,7 +780,7 @@ impl Connectors {
 			Err(error) => (Some(format!("{error:#}")), None),
 		};
 		let waits_for_login = self.store.run(name).is_ok_and(|run| run.needs_login);
-		{
+		let failures = {
 			let mut live = slot.live();
 			live.running = false;
 			if error.is_none() || waits_for_login {
@@ -781,7 +790,8 @@ impl Connectors {
 				live.failures = live.failures.saturating_add(1);
 				live.retry_at = Some(now + schedule::backoff(live.failures));
 			}
-		}
+			live.failures
+		};
 		let report = report.and_then(|report| serde_json::to_string(report).ok());
 		let recorded = slot.while_still(config, || {
 			Ok(self.store.finish_run(
@@ -792,9 +802,11 @@ impl Connectors {
 			)?)
 		});
 		match recorded {
-			Ok(()) | Err(Error::Conflict(_)) => {}
+			Ok(()) => error.is_some() && (waits_for_login || failures >= LASTING_FAILURES),
+			Err(Error::Conflict(_)) => false,
 			Err(error) => {
 				tracing::error!(connector = name, %error, "the run could not be recorded");
+				false
 			}
 		}
 	}
@@ -887,7 +899,7 @@ async fn run_slot(app: &Arc<App>, connectors: &Connectors, slot: &Slot) -> anyho
 		live.running = true;
 	}
 	let outcome = run_connector(app, connectors, &config, slot).await;
-	connectors.finish(slot, &config, &outcome);
+	let stopped = connectors.finish(slot, &config, &outcome);
 	match &outcome {
 		Ok(report) if report.errors.is_empty() => {
 			if report.ingested > 0 {
@@ -904,6 +916,10 @@ async fn run_slot(app: &Arc<App>, connectors: &Connectors, slot: &Slot) -> anyho
 				"connector failed"
 			);
 		}
+	}
+	if stopped {
+		// Alert rules look for this message.
+		tracing::error!(connector = name, "connector stopped");
 	}
 	outcome
 }
@@ -1380,6 +1396,31 @@ mod tests {
 			Err(Error::NotFound(_))
 		));
 		assert!(matches!(connectors.remove("a"), Err(Error::NotFound(_))));
+	}
+
+	#[tokio::test]
+	async fn a_connector_has_stopped_once_it_waits_for_a_login_or_kept_failing() {
+		let dir = tempfile::tempdir().unwrap();
+		let (_app, connectors) = asking(dir.path());
+		let (config, slot) = connectors.known("a").unwrap();
+		connectors.set_needs_login(&slot, &config, false).unwrap();
+		let failed: anyhow::Result<Report> = Err(anyhow!("timed out"));
+		let ran: anyhow::Result<Report> = Ok(Report::default());
+		for failure in 1..LASTING_FAILURES {
+			assert!(!connectors.finish(&slot, &config, &failed), "{failure}");
+		}
+		assert!(connectors.finish(&slot, &config, &failed));
+		assert!(connectors.finish(&slot, &config, &failed), "still");
+		assert!(!connectors.finish(&slot, &config, &ran));
+		assert!(
+			!connectors.finish(&slot, &config, &failed),
+			"from the start"
+		);
+
+		connectors.set_needs_login(&slot, &config, true).unwrap();
+		assert!(connectors.finish(&slot, &config, &failed), "at once");
+		connectors.remove("a").unwrap();
+		assert!(!connectors.finish(&slot, &config, &failed), "removed");
 	}
 
 	#[test]

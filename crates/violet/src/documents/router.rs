@@ -64,6 +64,7 @@ const INLINE_TYPES: [&str; 6] = [
 
 fn search_query(pairs: Vec<(String, String)>) -> Result<IndexQuery> {
 	let mut query = IndexQuery::default();
+	let mut thousandths = false;
 	for (name, value) in pairs {
 		if value.trim().is_empty() {
 			continue;
@@ -81,11 +82,22 @@ fn search_query(pairs: Vec<(String, String)>) -> Result<IndexQuery> {
 			"to" => query.date_to = Some(date(&value)?),
 			"min" => query.amount_min = Some(number(&name, &value)?),
 			"max" => query.amount_max = Some(number(&name, &value)?),
+			"unit" => {
+				thousandths = match value.trim() {
+					"minor" => false,
+					"thousandth" => true,
+					_ => return Err(Error::Invalid("unit is not minor or thousandth".into())),
+				}
+			}
 			"currency" => query.currency = Some(value.trim().to_uppercase()),
 			"limit" => query.limit = number::<u32>(&name, &value)?.min(MAX_SEARCH_LIMIT),
 			"offset" => query.offset = number(&name, &value)?,
 			_ => {}
 		}
+	}
+	// An amount read from `q` later is in minor units, whatever `unit` says.
+	if thousandths && (query.amount_min.is_some() || query.amount_max.is_some()) {
+		query.minor_digits = Some(violet_model::currency_digits().collect());
 	}
 	Ok(query)
 }

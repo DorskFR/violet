@@ -6,7 +6,7 @@ Errors are `{"error": "<message>"}` with a 4xx/5xx status; a 429 carries `Retry-
 | Method | Path | Body / query | Answer |
 |---|---|---|---|
 | GET | `/api/status` | | `{version, inbox, jobs: {pending, running, done, failed}, failed: [Job], model: {vision: bool, text: bool}, journal: string\|null}`; `journal` says why changes are refused: a journal line that cannot be read, or a change that did not finish and could not be rolled back |
-| GET | `/api/search` | `q, area, type, issuer, tag (repeatable), from, to, min, max, currency, limit, offset` | `{total, hits: [Hit], partial, understood}` |
+| GET | `/api/search` | `q, area, type, issuer, tag (repeatable), from, to, min, max, unit, currency, limit, offset` | `{total, hits: [Hit], partial, understood}` |
 | GET | `/api/facets` | | `{areas, doc_types, issuers, tags, years, currencies}`, each `[{value, count}]` |
 | GET | `/api/documents/:id` | | `{path, size, sidecar, duplicates: [id]}` |
 | GET | `/api/documents/:id/file` | | the file, `inline` disposition (see below) |
@@ -75,7 +75,8 @@ Errors are `{"error": "<message>"}` with a 4xx/5xx status; a 429 carries `Retry-
 
 Search `q`: every word or quoted phrase must appear in the document (metadata or pages), in any
 case and with or without accents. Words of three letters or fewer match whole words only, longer
-ones also as prefixes, `word*` forces a prefix; CJK text matches anywhere. Short French and English
+ones also as prefixes, `word*` forces a prefix; CJK text matches anywhere, and a Latin word or a
+number printed against it (`NTT東日本`) is a word of its own. Short French and English
 stop-words (`de`, `la`, `the`, …) are ignored next to other words. Matches in the title, issuer,
 type, tags and summary rank above matches in the pages, a query that names the issuer or type ranks
 it higher still, and equal scores list the newest first. Without `q`, newest first; undated
@@ -118,7 +119,8 @@ as `YYYY-MM-DD`. A month or a one-month period (`mars 2014`, `令和6年3月分`
 `du 01/03/2014 au 31/03/2014`) is stored as its first day with `"date_precision": "month"` in
 the sidecar; the field is absent for a day. A fact without `amount_minor` gets one when its `value` reads as an amount.
 `facets.currencies` counts documents by the currency of their facts. Search `min`/`max` are in
-minor units; unknown query parameters are ignored everywhere.
+minor units, or with `unit=thousandth` in thousandths of the major unit (`100000` is 100 of any
+currency); unknown query parameters are ignored everywhere.
 
 Reanalyze asks the model again about the page texts the document already has (no OCR; a PDF
 also sends small images of its first pages) and replaces `title`, `area`, `doc_type`, `issuer`,
@@ -191,8 +193,8 @@ read: a file written over in the inbox while it is being read stays there and is
 job of its own, and a second copy of a waiting file is recorded as a duplicate once the first
 is filed.
 
-A page is left out of a filed document as blank only when it has no text at all; a page with
-any text, even one word or a stamp, is kept.
+A page is left out of a filed document as blank only when it has no text at all and shows
+nothing either; a page with any text, even one word or a stamp, or with a picture is kept.
 
 Readable inputs: PDF, PNG, JPEG, GIF and TIFF (images become a PDF, one page per TIFF page; palette TIFFs included), docx, xlsx, pptx, odt,
 ods, odp, eml (also a file without extension that starts with mail headers), txt, md, csv,

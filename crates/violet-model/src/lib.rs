@@ -16,7 +16,7 @@ use std::sync::atomic::AtomicBool;
 use serde::{Deserialize, Serialize};
 use violet_core::{DatePrecision, Fact};
 
-pub use amount::{Amount, parse_amount};
+pub use amount::{Amount, currency_digits, parse_amount};
 pub use date::{normalize_date, read_document_date};
 pub use grounding::{TOPIC_TAGS, TagGrounds, title_fits_text};
 pub use issuer::issuer_key;

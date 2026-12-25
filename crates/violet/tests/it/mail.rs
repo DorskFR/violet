@@ -14,7 +14,7 @@ use violet::connectors::Connectors;
 use violet::mail::imap::{Criteria, Session};
 use violet::mail::{self, Mailbox, Reach, Report, Security, mime};
 use violet::pipeline::{self, Outcome};
-use violet_core::{MailRecord, MailSource, MailStatus, Sidecar, hash};
+use violet_core::{ConnectorDefinition, MailRecord, MailSource, MailStatus, Sidecar, hash};
 
 use crate::common::{Harness, text_pdf};
 use crate::mail_server::FakeImap;
@@ -656,6 +656,94 @@ async fn only_the_mail_asked_for_is_fetched_again_however_old_it_is() {
 		.collect();
 	assert_eq!(marked, [false, true, false]);
 	assert_eq!(sync(&harness, &home).await, Report::default());
+}
+
+/// Makes the connector `home` one whose last run that succeeded was `days` ago.
+fn succeeded(harness: &Harness, days: i64) {
+	let store = harness.app.state.connectors();
+	store
+		.create(&ConnectorDefinition {
+			name: "home".into(),
+			kind: "imap".into(),
+			owner: None,
+			username: IMAP_USER.into(),
+			password: IMAP_PASSWORD.into(),
+			schedule: "every 10m".into(),
+			utc_offset: "+00:00".into(),
+			area: None,
+			tags: Vec::new(),
+			options: "{}".into(),
+		})
+		.unwrap();
+	let at = harness.app.now() - Duration::days(days);
+	store
+		.finish_run("home", at.unix_timestamp(), None, None)
+		.unwrap();
+}
+
+#[tokio::test]
+async fn mails_from_an_outage_longer_than_the_age_limit_are_taken() {
+	let harness = Harness::new(Models::default());
+	let fake = server().await;
+	for days in [35, 45] {
+		let raw = invoice_mail(
+			&format!("inv-{days}@gas.example"),
+			"billing@gas.example",
+			&text_pdf(&[&format!("{days} days old")]),
+		);
+		fake.add("INBOX", today() - Duration::days(days), &raw);
+	}
+	let mut home = mailbox(fake.port, "{}");
+	assert_eq!(sync(&harness, &home).await, Report::default(), "new");
+
+	succeeded(&harness, 40);
+	home.password = "revoked".into();
+	assert!(mail::sync(&harness.app, &home, &|| true).await.is_err());
+	home.password = IMAP_PASSWORD.into();
+	assert_eq!(sync(&harness, &home).await.ingested, 1);
+	let marked: Vec<bool> = fake
+		.flags("INBOX")
+		.iter()
+		.map(|(_, flags)| !flags.is_empty())
+		.collect();
+	assert_eq!(marked, [true, false]);
+}
+
+#[tokio::test]
+async fn a_new_mail_the_owner_opened_or_starred_first_is_taken() {
+	for (action, flag) in [("seen", "\\Seen"), ("flag", "\\Flagged")] {
+		let harness = Harness::new(Models::default());
+		let fake = server().await;
+		let add = |name: &str, days: i64, marked: bool| {
+			let raw = invoice_mail(
+				&format!("{name}@gas.example"),
+				"billing@gas.example",
+				&text_pdf(&[name]),
+			);
+			fake.add("INBOX", today() - Duration::days(days), &raw);
+			if marked {
+				let mut state = fake.state.lock().unwrap();
+				let mails = &mut state.folders.get_mut("INBOX").unwrap().messages;
+				mails.last_mut().unwrap().flags.insert(flag.into());
+			}
+		};
+		add("new", 0, true);
+		add("old", 10, true);
+		add("untouched", 10, false);
+		succeeded(&harness, 2);
+		let home = mailbox(fake.port, &format!(r#"{{"action": "{action}"}}"#));
+		let run = sync(&harness, &home).await;
+		assert_eq!((run.mails, run.ingested), (2, 2), "{action}");
+		let mut taken: Vec<u32> = mail::view(&harness.app)
+			.unwrap()
+			.processed
+			.iter()
+			.map(|mail| mail.uid)
+			.collect();
+		taken.sort_unstable();
+		assert_eq!(taken, [1, 3], "{action}");
+		assert_eq!(sync(&harness, &home).await, Report::default(), "{action}");
+	}
 }
 
 #[tokio::test]

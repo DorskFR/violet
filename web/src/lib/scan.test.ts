@@ -1,9 +1,12 @@
-import { describe, expect, it } from 'vitest';
-import type { ScanCapabilities, Scanner } from './api';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError, type ScanCapabilities, type Scanner, type ScanSession } from './api';
 import {
 	chooseSettings,
+	forgetOpenScan,
 	hostLabel,
+	keepOpenScan,
 	MODE_LABEL,
+	openScan,
 	parseHosts,
 	readSettings,
 	scannerKey,
@@ -61,6 +64,51 @@ describe('parseHosts', () => {
 			'10.0.0.5:7000',
 		]);
 		expect(parseHosts('')).toEqual([]);
+	});
+});
+
+describe('the scan left open', () => {
+	const session = (id: string): ScanSession => ({
+		id,
+		pages: [{ number: 1, width: 10, height: 10, dpi: 300 }],
+		bytes: 1,
+		scanning: false,
+		max_pages: 100,
+		max_bytes: 1000,
+	});
+
+	beforeEach(() => {
+		const kept = new Map<string, string>();
+		vi.stubGlobal('localStorage', {
+			getItem: (key: string) => kept.get(key) ?? null,
+			setItem: (key: string, value: string) => kept.set(key, value),
+			removeItem: (key: string) => kept.delete(key),
+		});
+	});
+
+	afterEach(() => vi.unstubAllGlobals());
+
+	it('is found again with its pages until it is finished', async () => {
+		const read = vi.fn(async (id: string) => session(id));
+		expect(await openScan(read)).toBeNull();
+		expect(read).not.toHaveBeenCalled();
+		keepOpenScan('a');
+		expect(await openScan(read)).toEqual(session('a'));
+		forgetOpenScan('b');
+		expect(await openScan(read)).toEqual(session('a'));
+		forgetOpenScan('a');
+		expect(await openScan(read)).toBeNull();
+	});
+
+	it('is forgotten when the server no longer has it, not when the server is away', async () => {
+		keepOpenScan('a');
+		const failing = (status: number) => async () => {
+			throw new ApiError(status, 'x');
+		};
+		await expect(openScan(failing(0))).rejects.toThrow('x');
+		expect(await openScan(async (id) => session(id))).toEqual(session('a'));
+		expect(await openScan(failing(404))).toBeNull();
+		expect(await openScan(async (id) => session(id))).toBeNull();
 	});
 });
 

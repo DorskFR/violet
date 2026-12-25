@@ -1,5 +1,11 @@
 import { m } from '#lib/paraglide/messages.js';
-import type { ScanCapabilities, ScanMode, Scanner } from './api';
+import {
+	ApiError,
+	type ScanCapabilities,
+	type ScanMode,
+	type Scanner,
+	type ScanSession,
+} from './api';
 
 export const SCAN_PORT = 6566;
 
@@ -38,6 +44,38 @@ export function parseHosts(text: string): string[] {
 		if (host && !out.includes(host)) out.push(host);
 	}
 	return out;
+}
+
+const OPEN = 'violet-scan-open';
+
+export function keepOpenScan(id: string): void {
+	try {
+		localStorage.setItem(OPEN, id);
+	} catch {}
+}
+
+export function forgetOpenScan(id: string): void {
+	try {
+		if (localStorage.getItem(OPEN) === id) localStorage.removeItem(OPEN);
+	} catch {}
+}
+
+/** The scan this browser left open, as `read` has it; null, and forgotten, once it has ended. */
+export async function openScan(
+	read: (id: string) => Promise<ScanSession>,
+): Promise<ScanSession | null> {
+	let id: string | null = null;
+	try {
+		id = localStorage.getItem(OPEN);
+	} catch {}
+	if (!id) return null;
+	try {
+		return await read(id);
+	} catch (e) {
+		if (!(e instanceof ApiError) || e.status !== 404) throw e;
+		forgetOpenScan(id);
+		return null;
+	}
 }
 
 export type ScanSettings = {
