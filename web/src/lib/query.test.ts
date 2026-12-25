@@ -101,6 +101,19 @@ describe('toSearchParams', () => {
 		expect([jpy.min, jpy.max, jpy.currency]).toEqual([1200, undefined, 'JPY']);
 	});
 
+	it('sends amounts without a currency in thousandths', () => {
+		const any = toSearchParams(filters({ min: '100', max: '199,99' }), 30, 0);
+		expect([any.min, any.max, any.unit, any.currency]).toEqual([
+			100000,
+			199990,
+			'thousandth',
+			undefined,
+		]);
+		const eur = toSearchParams(filters({ min: '100', currency: 'EUR' }), 30, 0);
+		expect([eur.min, eur.unit]).toEqual([10000, undefined]);
+		expect(toSearchParams(filters({ min: 'lots' }), 30, 0).unit).toBeUndefined();
+	});
+
 	it('sends no currency without an amount, and skips amounts that are not numbers', () => {
 		const p = toSearchParams(filters({ min: 'lots', currency: 'JPY' }), 30, 0);
 		expect([p.min, p.currency]).toEqual([undefined, undefined]);

@@ -11,6 +11,7 @@ import {
 	pageCount,
 	parseAmount,
 	parseTags,
+	parseThousandths,
 } from './format';
 
 describe('formatAmount', () => {
@@ -22,6 +23,14 @@ describe('formatAmount', () => {
 	it('formats two-decimal currencies from minor units', () => {
 		expect(formatAmount(1250, 'USD', 'en-US')).toBe('$12.50');
 		expect(formatAmount(99, 'EUR', 'en-US')).toBe('€0.99');
+	});
+
+	it('has the digits the server stores, not those of Intl', () => {
+		expect(formatAmount(1200, 'TWD', 'en-US')).toBe('NT$1,200');
+		expect(formatAmount(1_200_050, 'IDR', 'en-US')).toMatch(/^IDR\s12,000\.50$/);
+		expect(formatAmount(1234, 'KWD', 'en-US')).toMatch(/^KWD\s1\.234$/);
+		expect(amountToInput(1200, 'TWD')).toBe('1200');
+		for (const currency of ['PYG', 'UGX', 'IQD', 'COP']) expect(currencyDigits(currency)).toBe(2);
 	});
 
 	it('keeps negative amounts', () => {
@@ -60,6 +69,22 @@ describe('amount input', () => {
 		expect(parseAmount('¥1,200', 'JPY')).toBe(1200);
 		expect(parseAmount('１２００円', 'JPY')).toBe(1200);
 		expect(parseAmount(' $1,234.5 ', 'USD')).toBe(123450);
+	});
+
+	it('reads a comma before one or two last digits as the decimal sign', () => {
+		expect(parseAmount('133,90', 'EUR')).toBe(13390);
+		expect(parseAmount('133,9 €', 'EUR')).toBe(13390);
+		expect(parseAmount('1.234,56', 'EUR')).toBe(123456);
+		expect(parseAmount('1 234,56', 'EUR')).toBe(123456);
+		expect(parseAmount('1,200', 'EUR')).toBe(120000);
+		expect(parseAmount('1,234,567', 'JPY')).toBe(1234567);
+	});
+
+	it('reads thousandths for any currency', () => {
+		expect(parseThousandths('19.99')).toBe(19990);
+		expect(parseThousandths('133,90')).toBe(133900);
+		expect(parseThousandths('1,200')).toBe(1200000);
+		expect(parseThousandths('lots')).toBeNull();
 	});
 
 	it('avoids float drift', () => {
