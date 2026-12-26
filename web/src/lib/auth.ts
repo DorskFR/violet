@@ -43,7 +43,7 @@ export function hasSession(me: Me | null): boolean {
 
 /** The pages for people who are not signed in yet. */
 export function isEntry(path: string): boolean {
-	return path === '/login' || path === '/invite';
+	return path === '/login' || path === '/invite' || path === '/app';
 }
 
 export type Login = Pick<AuthState, 'mode' | 'setup'>;

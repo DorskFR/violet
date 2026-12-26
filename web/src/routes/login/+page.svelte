@@ -11,6 +11,7 @@
 		Stack,
 		Text,
 	} from '@dorsk/tsumikit';
+	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { type AuthState, api, errorMessage, type Me } from '#lib/api';
@@ -27,13 +28,15 @@
 	let name = $state('');
 	let token = $state('');
 	let password = $state('');
-	let withPassword = $state(false);
+	let withPassword = $state(!!window.genkan);
 	let busy = $state(false);
 	let failure = $state('');
 	let round = $state(0);
 
 	const next = $derived(safeNext(page.url.searchParams.get('next')));
-	const canPasskey = passkeysSupported();
+	/** The app has no passkeys of its own: the browser lends it a sign-in. */
+	const app = window.genkan;
+	const canPasskey = !app && passkeysSupported();
 
 	async function load() {
 		loadError = '';
@@ -62,6 +65,24 @@
 		if (!auth || auth.mode === 'off' || auth.setup || hasSession(auth.user) || !canPasskey) return;
 		void round;
 		return offerAutofill(signedIn, (e) => (failure = explain(e, m.login_failed())));
+	});
+
+	async function fromBrowser() {
+		const answer = await app?.takeSignIn();
+		if (answer) await attempt(() => api.appFinish(answer), m.login_failed());
+	}
+
+	async function askBrowser() {
+		failure = '';
+		await app?.signIn().catch(() => {
+			failure = m.login_no_browser();
+		});
+	}
+
+	onMount(() => {
+		if (!app) return;
+		app.onSignedIn(fromBrowser);
+		void fromBrowser();
 	});
 
 	async function attempt(run: () => Promise<Me>, fallback: string) {
@@ -215,7 +236,13 @@
 					{#if failure}
 						<Text as="p" tone="danger" size="sm" role="alert">{failure}</Text>
 					{/if}
-					{#if withPassword || !canPasskey}
+					{#if app}
+						<Button type="submit" block disabled={busy}>{m.login_with_password()}</Button>
+						<Button variant="primary" block loading={busy} onclick={askBrowser}>
+							{m.login_with_passkey()}
+						</Button>
+						<Text as="p" tone="muted" size="sm">{m.login_app_hint()}</Text>
+					{:else if withPassword || !canPasskey}
 						<Button type="submit" variant="primary" block loading={busy}>
 							{m.login_with_password()}
 						</Button>

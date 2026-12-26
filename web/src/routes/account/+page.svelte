@@ -27,7 +27,8 @@
 	import { passkeyError, passkeysSupported } from '@dorsk/kagi';
 
 	const uid = $props.id();
-	const canPasskey = passkeysSupported();
+	const inApp = window.genkan !== undefined;
+	const canPasskey = !inApp && passkeysSupported();
 
 	const me = $derived(session.me);
 
@@ -255,7 +256,7 @@
 					<Text as="p" tone="danger" size="sm" role="alert">{keyFailure}</Text>
 				{/if}
 			{:else}
-				<Text as="p" tone="muted" size="sm">{m.account_passkeys_unsupported()}</Text>
+				<Text as="p" tone="muted" size="sm">{inApp ? m.account_passkeys_in_browser() : m.account_passkeys_unsupported()}</Text>
 			{/if}
 		</Stack>
 

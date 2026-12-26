@@ -2044,8 +2044,8 @@ dependencies = [
 
 [[package]]
 name = "kagi"
-version = "0.5.0"
-source = "git+https://github.com/DorskFR/kagi?tag=v0.5.0#5f77dfc12eb264894088ce295a65fce36ac05957"
+version = "0.11.0"
+source = "git+https://github.com/DorskFR/kagi?tag=v0.11.0#a414fc9b40906cd5736e728ce34ba27843079eff"
 dependencies = [
  "base64 0.23.1",
  "getrandom 0.4.3",
@@ -4438,7 +4438,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "violet"
-version = "0.21.0"
+version = "0.22.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -4477,7 +4477,7 @@ dependencies = [
 
 [[package]]
 name = "violet-core"
-version = "0.21.0"
+version = "0.22.0"
 dependencies = [
  "rusqlite",
  "serde",
@@ -4494,7 +4494,7 @@ dependencies = [
 
 [[package]]
 name = "violet-model"
-version = "0.21.0"
+version = "0.22.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -4511,7 +4511,7 @@ dependencies = [
 
 [[package]]
 name = "violet-pdf"
-version = "0.21.0"
+version = "0.22.0"
 dependencies = [
  "hayro",
  "image",

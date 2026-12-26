@@ -8,6 +8,9 @@ import { m } from '#lib/paraglide/messages.js';
 import type {
 	ActivityItem,
 	AddFinish,
+	AppCode,
+	AppFinish,
+	AppStart,
 	AuthState,
 	CodeBody,
 	Connector,
@@ -338,6 +341,9 @@ export const api = {
 			(name ? { name } : {}) satisfies MaybeNamed,
 		),
 	/** A sign-in waiting in the name field's autofill. */
+	appStart: (challenge: string) =>
+		request<AppCode>('POST', '/api/auth/app/start', { challenge } satisfies AppStart),
+	appFinish: (answer: AppFinish) => signedIn(request<Me>('POST', '/api/auth/app/finish', answer)),
 	passkeyAutofillStart: () => request<SignInChallenge>('POST', '/api/auth/passkey/autofill', {}),
 	passkeyLoginFinish: (ceremony: string, credential: AuthenticationResponseJSON) =>
 		signedIn(
