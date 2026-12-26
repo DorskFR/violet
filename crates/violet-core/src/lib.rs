@@ -5,6 +5,7 @@
 pub mod clock;
 pub mod connectors;
 pub mod duplicates;
+pub mod filings;
 pub mod hash;
 pub mod import;
 pub mod index;
@@ -20,6 +21,7 @@ mod synonyms;
 
 pub use clock::{Clock, FakeClock, SystemClock};
 pub use connectors::{ConnectorAdded, ConnectorDefinition, ConnectorRun, ConnectorStore};
+pub use filings::Filing;
 pub use import::Imported;
 pub use index::{
 	ConnectorSummary, DuplicateCopy, Facet, Facets, Hit, Index, MailSummary, Query, SearchResult,

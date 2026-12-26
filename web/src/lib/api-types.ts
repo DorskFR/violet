@@ -475,6 +475,10 @@ export type ScanRequest = { host: string, device: string, resolution?: number, m
 
 export type ScanFinished = { file: string, pages: number, };
 
+export type FilingState = "filed" | "unknown" | "unsure" | "cancelled";
+
+export type FilingAnswer = { state: FilingState, documents: number, pages: number, };
+
 /**
  * Digits of the minor unit of a currency; 2 for any other.
  */

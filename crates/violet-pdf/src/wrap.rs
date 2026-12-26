@@ -112,14 +112,33 @@ fn embed(image: DynamicImage) -> Result<Embedded> {
 	})
 }
 
-pub(crate) fn image_to_pdf(bytes: &[u8]) -> Result<Vec<u8>> {
-	let images = match detect(bytes) {
+fn embedded(bytes: &[u8]) -> Result<Vec<Embedded>> {
+	Ok(match detect(bytes) {
 		Kind::Jpeg => vec![jpeg(bytes)?],
 		Kind::Png => vec![decoded(bytes, ImageFormat::Png)?],
 		Kind::Gif => vec![decoded(bytes, ImageFormat::Gif)?],
 		Kind::Tiff => tiff::pages(bytes, |frame| decode(frame, ImageFormat::Tiff), embed)?,
 		_ => return Err(Error::Image("not a PNG, JPEG, GIF or TIFF".into())),
-	};
+	})
+}
+
+pub(crate) fn image_to_pdf(bytes: &[u8]) -> Result<Vec<u8>> {
+	joined(embedded(bytes)?)
+}
+
+/// One PDF with the pages of all images in their order. The same images give the same bytes.
+pub fn images_to_pdf(images: &[&[u8]]) -> Result<Vec<u8>> {
+	if images.is_empty() {
+		return Err(Error::Invalid("no pages".into()));
+	}
+	let mut pages = Vec::with_capacity(images.len());
+	for bytes in images {
+		pages.extend(embedded(bytes)?);
+	}
+	joined(pages)
+}
+
+fn joined(images: Vec<Embedded>) -> Result<Vec<u8>> {
 	let mut doc = Document::with_version("1.5");
 	let pages = doc.new_object_id();
 	let mut kids = Vec::with_capacity(images.len());

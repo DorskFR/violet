@@ -9,6 +9,7 @@
 		mq,
 		Skeleton,
 		Text,
+		toasts,
 	} from '@dorsk/tsumikit';
 	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
@@ -17,7 +18,10 @@
 	import { api, errorMessage, type Facets, type Hit, type Understood } from '#lib/api';
 	import DocumentRow from '#lib/components/DocumentRow.svelte';
 	import FacetFilters from '#lib/components/FacetFilters.svelte';
+	import PhotoButton from '#lib/components/PhotoButton.svelte';
 	import { revision } from '#lib/library';
+	import { newPage, newPaper, readable } from '#lib/papers';
+	import { papers } from '#lib/papers-db';
 	import { m } from '#lib/paraglide/messages.js';
 	import {
 		activeFilters,
@@ -29,6 +33,8 @@
 		toSearchParams,
 		understoodChips,
 	} from '#lib/query';
+	import { session } from '#lib/session.svelte.ts';
+	import { canWrite } from '#lib/users';
 
 	const PAGE_SIZE = 20;
 	const DEBOUNCE_MS = 250;
@@ -148,6 +154,31 @@
 		}
 	}
 
+	const writer = $derived(canWrite(session.me));
+	const owner = $derived(session.me?.name ?? '');
+	let unfiled = $state(0);
+
+	$effect(() => {
+		if (!session.me || !writer) return;
+		papers.of(owner).then(
+			(waiting) => {
+				unfiled = waiting.length;
+			},
+			() => {},
+		);
+	});
+
+	async function photographed([file]: File[]) {
+		if (!file) return;
+		if (!(await readable(file))) return toasts.error(m.add_unreadable({ name: file.name }));
+		try {
+			await papers.put(newPaper(owner, 'camera', [newPage(file.name, file)]));
+			await goto(resolve('/add'));
+		} catch {
+			toasts.error(m.add_store_failed());
+		}
+	}
+
 	const filtering = $derived(queryKey !== '');
 	const read = $derived(understoodChips(understood, filters.q));
 	const heading = $derived(
@@ -196,7 +227,16 @@
 					{m.search_filters_label()}
 				</Button>
 			{/if}
+			{#if writer}
+				<PhotoButton camera variant="primary" label={m.add_photo()} onfiles={photographed} />
+			{/if}
 		</div>
+		{#if unfiled > 0}
+			<div class="unfiled">
+				<Text size="sm">{m.add_waiting({ count: unfiled })}</Text>
+				<Button size="sm" href={resolve('/add')}>{m.add_waiting_show()}</Button>
+			</div>
+		{/if}
 
 		<div class="summary" aria-live="polite">
 			<Text tone="muted" size="sm">{heading}</Text>
@@ -320,6 +360,11 @@
 	}
 	.searchbar {
 		display: flex;
+		gap: var(--sp-2);
+	}
+	.unfiled {
+		display: flex;
+		align-items: center;
 		gap: var(--sp-2);
 	}
 	.summary {

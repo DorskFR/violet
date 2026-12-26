@@ -125,6 +125,18 @@ const MIGRATIONS: &[&str] = &[
 	ALTER TABLE jobs ADD COLUMN retries BIGINT NOT NULL DEFAULT 0;
 	ALTER TABLE jobs ADD COLUMN retry_at BIGINT;
 ",
+	"
+	CREATE TABLE filings (
+		library TEXT NOT NULL,
+		number TEXT NOT NULL,
+		state TEXT NOT NULL,
+		digest TEXT NOT NULL,
+		documents BIGINT NOT NULL,
+		pages BIGINT NOT NULL,
+		at BIGINT NOT NULL,
+		PRIMARY KEY (library, number)
+	);
+",
 ];
 
 /// Any two servers on one database take the same lock before they look at the schema.

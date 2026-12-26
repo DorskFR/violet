@@ -6,7 +6,8 @@ What cannot be rebuilt is in the store:
 - sign-in sessions;
 - connectors, mailboxes included, with their passwords and saved sign-ins (treat as a secret);
 - the job queue;
-- which mails and remote documents were fetched, and where files waiting in the inbox came from.
+- which mails and remote documents were fetched, and where files waiting in the inbox came from;
+- what became of the filings a page numbered, so that none is filed twice.
 
 With `DATABASE_URL` it is a Postgres database, else the file `.state.sqlite` in `VIOLET_LIBRARY`.
 violet creates its tables. One violet serves a library, and one library root goes with one

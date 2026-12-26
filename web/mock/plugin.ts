@@ -73,6 +73,10 @@ async function route(
 		const body = raw.toString('latin1');
 		return send(res, 200, store.upload(body.split('name="file"').length - 1));
 	}
+	if (parts[0] === 'filings' && parts[1]) {
+		const files = raw.toString('latin1').split('name="file"').length - 1;
+		return send(res, 200, store.filing(method, parts[1], files));
+	}
 	if (key === 'GET activity') {
 		return send(res, 200, store.activity(Number(url.searchParams.get('limit')) || 50));
 	}

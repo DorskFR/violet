@@ -22,6 +22,7 @@ import type {
 	Duplicates,
 	Entry,
 	Facets,
+	FilingAnswer,
 	Finish,
 	Invited,
 	InviteToken,
@@ -134,9 +135,14 @@ export function onUnauthorized(handler: () => void): void {
 	unauthorized = handler;
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function request<T>(
+	method: string,
+	path: string,
+	body?: unknown,
+	signal?: AbortSignal,
+): Promise<T> {
 	const headers: Record<string, string> = { accept: 'application/json' };
-	const init: RequestInit = { method, headers };
+	const init: RequestInit = { method, headers, signal };
 	if (method !== 'GET' && csrf) headers['x-csrf-token'] = csrf;
 	if (body instanceof FormData) {
 		init.body = body;
@@ -207,6 +213,8 @@ export function pageSrcset(
 	return widths.map((w) => `${pageUrl(id, page, w, version)} ${w}w`).join(', ');
 }
 
+const filing = (number: string) => `/api/filings/${encodeURIComponent(number)}`;
+
 const scan = (id: string) => `/api/scans/${encodeURIComponent(id)}`;
 
 export function scanPageUrl(id: string, page: number): string {
@@ -249,6 +257,15 @@ export const api = {
 		for (const file of files) form.append('file', file, file.name);
 		return request<{ queued: number }>('POST', '/api/upload', form);
 	},
+	file: (number: string, files: File[], signal?: AbortSignal) => {
+		const form = new FormData();
+		for (const file of files) form.append('file', file, file.name);
+		return request<FilingAnswer>('POST', filing(number), form, signal);
+	},
+	filing: (number: string, signal?: AbortSignal) =>
+		request<FilingAnswer>('GET', filing(number), undefined, signal),
+	cancelFiling: (number: string, signal?: AbortSignal) =>
+		request<FilingAnswer>('DELETE', filing(number), undefined, signal),
 	activity: (limit = 50) => request<ActivityItem[]>('GET', `/api/activity?limit=${limit}`),
 	undo: (entryId: string) =>
 		request<{ entry: Entry }>('POST', `/api/activity/${encodeURIComponent(entryId)}/undo`),

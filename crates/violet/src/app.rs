@@ -123,6 +123,8 @@ pub struct App {
 	/// What a reindex cannot rebuild.
 	pub state: LibraryState,
 	index: Mutex<Index>,
+	/// Held while a numbered filing enters the inbox.
+	pub(crate) filing: Mutex<()>,
 	pub vision: Option<Arc<Client>>,
 	pub text: Option<Arc<Client>>,
 	pub job_deadline: Duration,
@@ -197,6 +199,7 @@ impl App {
 			library,
 			state,
 			index: Mutex::new(index),
+			filing: Mutex::default(),
 			vision: shared.vision.clone(),
 			text: shared.text.clone(),
 			job_deadline: shared.job_deadline,

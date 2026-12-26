@@ -31,6 +31,7 @@ pub enum Error {
 
 pub use quality::{LayerScore, trusted_layers};
 pub use scan::{Pixels, Raster, ScannedPage, scans_to_pdf, thumbnail};
+pub use wrap::images_to_pdf;
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 

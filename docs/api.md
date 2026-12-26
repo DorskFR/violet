@@ -23,6 +23,9 @@ Errors are `{"error": "<message>"}` with a 4xx/5xx status; a 429 carries `Retry-
 | GET | `/api/duplicates` | | `{pairs: [[Copy, Copy]]}`, newest first |
 | POST | `/api/merge` | `{ids: [id, id]}` | `{entry, path, size, sidecar, duplicates}` |
 | POST | `/api/upload` | multipart, field `file` (repeatable) | `{queued: n}` (written to `inbox/`) |
+| POST | `/api/filings/:number` | multipart, field `file` (repeatable) | `FilingAnswer`: files once, however often it is sent |
+| GET | `/api/filings/:number` | | `FilingAnswer` |
+| DELETE | `/api/filings/:number` | | `FilingAnswer`; the number is refused from then on, unless it was filed |
 | GET | `/api/activity` | `limit` (default 50) | `[{entry, undone, undoable}]` |
 | POST | `/api/activity/:id/undo` | | `{entry}` (the new `undo` entry) |
 | GET | `/api/mail` | | `{processed: [ProcessedMail]}` |
@@ -293,6 +296,15 @@ it, and a refused code can be sent again. A successful sign-in starts a run. Ref
 the record and starts a run, which fetches the document again if the site still lists it. No
 password, cookie or saved sign-in state is ever part of an answer. The connector records are
 not rebuilt by `violet reindex`.
+
+A filing is an upload under a UUID the page chose, so that a page whose answer was lost can ask
+what became of it. All pictures in it become the pages of one PDF in their order, `Photo <date>
+<time>.pdf` (UTC); other files enter the inbox as they are. `FilingAnswer` is `{state, documents,
+pages}`, `state` one of `filed`, `unknown` (nothing arrived whole so far; it may still be on its
+way), `unsure` (violet stopped while the files entered the inbox; sent again it ends as `filed`)
+and `cancelled`. Sent again with the same files it answers as before and files nothing; with other
+files, or after a `DELETE`, it is a 409. A refused filing (400) leaves the number free. Numbers
+belong to one library and are kept.
 
 Scanning ([docs/scanning.md](scanning.md)) reads pages from SANE daemons (`saned`) and puts
 them in the inbox of the scanning user's library as one PDF, which is then filed there like an
