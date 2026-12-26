@@ -943,7 +943,7 @@
 	"add_refused_size": "Not taken: at most 30 files and 190 MB at once.",
 	"add_refused_full": "Not taken: five shares are waiting already. Open violet and file them first.",
 	"add_refused_broken": "The share did not arrive. Share it again.",
-	"add_share_gone": "This share was taken already.",
+	"add_share_gone": "This share is not here any more. Share it again.",
 	"add_waiting": "{count} not filed yet",
 	"add_waiting_show": "Show",
 	"layout_unfiled_title": "{count} not filed yet",
