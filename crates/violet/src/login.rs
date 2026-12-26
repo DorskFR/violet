@@ -22,6 +22,7 @@ pub const MIN_PASSWORD: usize = 12;
 pub const MAX_PASSWORD: usize = 1024;
 pub const WRONG_PASSWORD: &str = "wrong name or password";
 pub const WRONG_PASSKEY: &str = "wrong name or passkey";
+pub const APP_CODE_OLD: &str = "the sign-in was too old: try again";
 const TOKEN_BYTES: usize = 32;
 const HASHES_AT_ONCE: usize = 2;
 const WINDOW: Duration = Duration::from_secs(15 * 60);

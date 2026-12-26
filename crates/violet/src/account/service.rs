@@ -1,13 +1,14 @@
 use std::net::IpAddr;
 use std::time::{Duration, SystemTime};
 
-use kagi::Proof;
+use kagi::{DEFAULT_STEP_UP, Proof};
 use time::OffsetDateTime;
 use violet_core::Session;
 
 use super::types::Me;
-use crate::auth::{LoginMode, User, Via};
+use crate::auth::{LoginMode, User, Via, by_passkey};
 use crate::login;
+use crate::passkeys::refused;
 use crate::users::INVITE_GONE;
 use crate::{App, Error, Result, Server};
 
@@ -140,6 +141,43 @@ pub(crate) fn own_account(server: &Server, user: &User) -> Result<crate::auth::A
 
 pub(crate) fn at(seconds: i64) -> OffsetDateTime {
 	OffsetDateTime::from_unix_timestamp(seconds).unwrap_or(OffsetDateTime::UNIX_EPOCH)
+}
+
+/// A code that hands the sign-in of this browser to the app that made `challenge`. Only a recent
+/// one by passkey: a password can be typed in the app.
+pub(crate) fn lend(server: &Server, user: &User, challenge: &str) -> Result<String> {
+	let session = user
+		.session
+		.as_ref()
+		.filter(|session| by_passkey(&session.credential))
+		.ok_or_else(|| Error::Forbidden("sign in with a passkey first".into()))?;
+	let age = server.auth.now().unix_timestamp() - session.signed_in;
+	if age >= DEFAULT_STEP_UP.as_secs() as i64 {
+		return Err(Error::Forbidden(
+			"sign in again: it is more than 10 minutes since you did".into(),
+		));
+	}
+	server
+		.auth
+		.app_codes
+		.start(challenge, session.hash.clone())
+		.map_err(refused)
+}
+
+/// The browser's session behind a code, while it can still be used.
+pub(crate) fn lent(server: &Server, code: &str, secret: &str) -> Result<Option<Session>> {
+	let Some(hash) = server.auth.app_codes.finish(code, secret) else {
+		return Ok(None);
+	};
+	let users = server.auth.users()?;
+	let now = server.auth.now().unix_timestamp();
+	Ok(server.auth.sessions().get(&hash)?.filter(|session| {
+		login::session_alive(session, now)
+			&& users
+				.as_deref()
+				.and_then(|users| users.get(&session.user))
+				.is_some_and(|account| account.holds(&session.credential))
+	}))
 }
 
 /// The sessions of `user` that can still be used.

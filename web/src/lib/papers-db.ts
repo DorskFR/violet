@@ -65,6 +65,10 @@ export const papers: PaperStore & {
 			const found: IDBRequest<Share | undefined> = tx.objectStore('shares').get(share);
 			found.onsuccess = () => {
 				if (!found.result) return;
+				if (found.result.files.some((f) => f.blob.size === 0)) {
+					tx.objectStore('shares').delete(share);
+					return;
+				}
 				const pages = found.result.files.map((f) => newPage(f.name, f.blob));
 				const paper = newPaper(owner, 'share', pages);
 				tx.objectStore('papers').put(paper);

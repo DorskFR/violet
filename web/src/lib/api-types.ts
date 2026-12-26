@@ -402,6 +402,15 @@ export type InviteToken = { token: string, };
  */
 export type Invited = { name: string, role: Role, };
 
+/**
+ * The app's half of its sign-in through the browser: the SHA-256 of a secret, in base64url.
+ */
+export type AppStart = { challenge: string, };
+
+export type AppCode = { code: string, };
+
+export type AppFinish = { code: string, secret: string, };
+
 export type Session = { id: string, label: string, created: string, last_seen: string, 
 /**
  * When it ends if it stays idle.

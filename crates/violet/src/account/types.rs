@@ -4,6 +4,28 @@ use time::OffsetDateTime;
 
 use crate::auth::{LoginMode, Role, Scope, Via};
 
+/// The app's half of its sign-in through the browser: the SHA-256 of a secret, in base64url.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct AppStart {
+	pub challenge: String,
+}
+
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct AppCode {
+	pub code: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct AppFinish {
+	pub code: String,
+	pub secret: String,
+}
+
 #[derive(Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Me {

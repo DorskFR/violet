@@ -23,7 +23,7 @@ Errors are `{"error": "<message>"}` with a 4xx/5xx status; a 429 carries `Retry-
 | GET | `/api/duplicates` | | `{pairs: [[Copy, Copy]]}`, newest first |
 | POST | `/api/merge` | `{ids: [id, id]}` | `{entry, path, size, sidecar, duplicates}` |
 | POST | `/api/upload` | multipart, field `file` (repeatable) | `{queued: n}` (written to `inbox/`) |
-| POST | `/api/filings/:number` | multipart, field `file` (repeatable) | `FilingAnswer`: files once, however often it is sent |
+| POST | `/api/filings/:number` | multipart, field `file` (repeatable); `utc_offset` | `FilingAnswer`: files once, however often it is sent |
 | GET | `/api/filings/:number` | | `FilingAnswer` |
 | DELETE | `/api/filings/:number` | | `FilingAnswer`; the number is refused from then on, unless it was filed |
 | GET | `/api/activity` | `limit` (default 50) | `[{entry, undone, undoable}]` |
@@ -47,7 +47,7 @@ Errors are `{"error": "<message>"}` with a 4xx/5xx status; a 429 carries `Retry-
 | GET | `/api/scans/:id` | | `ScanSession` |
 | POST | `/api/scans/:id/pages` | `{host, device, resolution?, mode?, source?}` | `ScanSession` with the new page |
 | GET | `/api/scans/:id/pages/:n` | | JPEG thumbnail of page `n` |
-| POST | `/api/scans/:id/finish` | | `{file, pages}` (one PDF written to `inbox/`) |
+| POST | `/api/scans/:id/finish` | `utc_offset` | `{file, pages}` (one PDF written to `inbox/`) |
 | DELETE | `/api/scans/:id` | | `{id, discarded: true}` |
 | GET | `/api/auth` | | `{mode, setup, user: Me\|null}` (below); always public |
 | POST | `/api/auth/setup/start` | `{name, token}` | `{ceremony, options: {publicKey}}` |
@@ -56,6 +56,8 @@ Errors are `{"error": "<message>"}` with a 4xx/5xx status; a 429 carries `Retry-
 | POST | `/api/auth/passkey/start` | `{name?}` | `{ceremony, options: {publicKey}}` |
 | POST | `/api/auth/passkey/autofill` | `{}` | `{ceremony, options: {publicKey, mediation}}` |
 | POST | `/api/auth/passkey/finish` | `{ceremony, credential}` | `Me` and the session cookie |
+| POST | `/api/auth/app/start` | `{challenge}` | `{code}`, in the browser |
+| POST | `/api/auth/app/finish` | `{code, secret}` | `Me` and the session cookie, in the app |
 | POST | `/api/auth/logout` | | 204, cookie cleared |
 | PUT | `/api/account/password` | `{current?, password}` | `{entry}`, and a new session cookie |
 | GET | `/api/account/passkeys` | | `[{name, created}]` |
@@ -299,11 +301,12 @@ not rebuilt by `violet reindex`.
 
 A filing is an upload under a UUID the page chose, so that a page whose answer was lost can ask
 what became of it. All pictures in it become the pages of one PDF in their order, `Photo <date>
-<time>.pdf` (UTC); other files enter the inbox as they are. `FilingAnswer` is `{state, documents,
+<time>.pdf`; other files enter the inbox as they are. `FilingAnswer` is `{state, documents,
 pages}`, `state` one of `filed`, `unknown` (nothing arrived whole so far; it may still be on its
 way), `unsure` (violet stopped while the files entered the inbox; sent again it ends as `filed`)
 and `cancelled`. Sent again with the same files it answers as before and files nothing; with other
-files, or after a `DELETE`, it is a 409. A refused filing (400) leaves the number free. Numbers
+files, or after a `DELETE`, it is a 409. `utc_offset` in the query, `+09:00`, is the page's time zone: photos and scans are named by the date and time
+there, in UTC without it, and a document without a date of its own gets the one in its name. A refused filing (400) leaves the number free. Numbers
 belong to one library and are kept.
 
 Scanning ([docs/scanning.md](scanning.md)) reads pages from SANE daemons (`saned`) and puts
@@ -335,7 +338,7 @@ than 160 MB is refused (400; lower the resolution). The device being busy, jamme
 or open is a 409, a host that does not answer, a daemon that asks for a password (not
 supported) or one that breaks the protocol a 502. `finish` makes one PDF of the pages, each of
 the size it was scanned at, gray and colour pages as JPEG and lineart as 1-bit, writes it to
-`users/<name>/inbox/Scan <date> <time>.pdf` (UTC) of its creator and ends the session; it answers 400 for a session without
+`users/<name>/inbox/Scan <date> <time>.pdf` of its creator and ends the session; it answers 400 for a session without
 pages. `DELETE` drops the session and its pages. A session left alone for an hour is dropped;
 nothing of it is kept after a restart.
 
@@ -412,7 +415,16 @@ in. `token` is the setup token: `VIOLET_SETUP_TOKEN`, else the one violet writes
 `.setup-token` at the root while setup is open (`violet setup-token` prints it; never
 logged), deleted once setup is done. A wrong token is 403 and counts against the client. Only
 the implicit admin may (403 otherwise), and only while no account has a credential (409,
-checked again when the passkey is stored). `POST /api/auth/logout` ends the session and clears the cookie (204).
+checked again when the passkey is stored).
+
+**An app beside the site** can't use the site's passkeys. It opens `/app#<challenge>` in the
+browser, the challenge being the SHA-256 of a secret in base64url. The page signs in with a passkey,
+`app/start` gives it a code, good once and for a minute, and the app trades code and secret at `app/finish` for a
+session of its own. That session is as old as the browser's sign-in and ends with the same passkey.
+`app/start` answers 403 to a session by password or one that signed in more than 10 minutes ago; a wrong or old
+code is a 401 and counts like a wrong login.
+
+`POST /api/auth/logout` ends the session and clears the cookie (204).
 
 **Sessions** last 30 days idle and 180 days at most. A session is bound to the credential it
 was opened with: changing or resetting the password, removing the passkey, removing the user,

@@ -20,19 +20,19 @@ use serde_json::{Value, json};
 use violet_core::Session;
 
 use super::service::{
-	at, enabled, invited, live_sessions, may_set_up, me, name_of, own_account, recent_sign_in,
-	session_hash, setup_token, wait, whole_seconds,
+	at, enabled, invited, lend, lent, live_sessions, may_set_up, me, name_of, own_account,
+	recent_sign_in, session_hash, setup_token, wait, whole_seconds,
 };
 use super::types::{
-	AddFinish, AuthState, Credentials, Finish, InviteToken, Invited, MaybeNamed, Me, Named,
-	PasswordChange, SessionView, SetUp, SetUpFinish,
+	AddFinish, AppCode, AppFinish, AppStart, AuthState, Credentials, Finish, InviteToken, Invited,
+	MaybeNamed, Me, Named, PasswordChange, SessionView, SetUp, SetUpFinish,
 };
 use crate::auth::{
 	LoginMode, StoredPasskey, User, Via, passkey_credential, password_credential, session_cookie,
 	valid_label,
 };
 use crate::http::{JsonBody, ServerState, Tenant, csrf, from_a_page, writes};
-use crate::login::{self, WRONG_PASSKEY, WRONG_PASSWORD, check_password};
+use crate::login::{self, APP_CODE_OLD, WRONG_PASSKEY, WRONG_PASSWORD, check_password};
 use crate::passkeys::{Store, refused, sign_in_refused};
 use crate::server::blocking;
 use crate::users::{self, NO_CHECK, PasskeyView};
@@ -52,12 +52,14 @@ pub fn router(server: Arc<Server>) -> Router<Arc<Server>> {
 		.route("/auth/passkey/start", post(passkey_start))
 		.route("/auth/passkey/autofill", post(passkey_autofill))
 		.route("/auth/passkey/finish", post(passkey_finish))
+		.route("/auth/app/finish", post(app_finish))
 		.route("/auth/logout", post(logout))
 		.layer(middleware::from_fn_with_state(
 			server.clone(),
 			maybe_identify,
 		));
 	let account = Router::new()
+		.route("/auth/app/start", post(app_start))
 		.route("/account/password", put(change_password))
 		.route("/account/passkeys", get(passkeys))
 		.route("/account/passkeys/start", post(register_start))
@@ -180,11 +182,13 @@ fn label(headers: &HeaderMap) -> String {
 	)
 }
 
+/// `signed_in` is when that was, for a sign-in done elsewhere.
 async fn open(
 	server: &Arc<Server>,
 	headers: &HeaderMap,
 	user: String,
 	credential: String,
+	signed_in: Option<i64>,
 ) -> Result<Response> {
 	let label = label(headers);
 	blocking(server, move |server| {
@@ -195,7 +199,7 @@ async fn open(
 			credential,
 			label,
 			None,
-			None,
+			signed_in,
 		)?;
 		signed_in_as(server, &token, &session)
 	})
@@ -226,7 +230,14 @@ async fn sign_in(
 	let right = server.auth.login.verify(phc.clone(), body.password).await?;
 	match (account, phc) {
 		(Some(account), Some(phc)) if right => {
-			open(&server, &headers, account.name, password_credential(&phc)).await
+			open(
+				&server,
+				&headers,
+				account.name,
+				password_credential(&phc),
+				None,
+			)
+			.await
 		}
 		_ => {
 			server.auth.login.failed(Some(&body.name), address);
@@ -311,7 +322,7 @@ async fn setup_finish(
 		Ok(())
 	})
 	.await?;
-	open(&server, &headers, owner, session).await
+	open(&server, &headers, owner, session, None).await
 }
 
 async fn invite_view(
@@ -389,7 +400,49 @@ async fn invite_finish(
 		users::accept_invite(server.tenant(&owner)?.as_ref(), &body.token, &owner, stored)
 	})
 	.await?;
-	open(&server, &headers, name, session).await
+	open(&server, &headers, name, session, None).await
+}
+
+/// The browser's half of the app's sign-in.
+async fn app_start(
+	State(server): ServerState,
+	Extension(user): Extension<User>,
+	JsonBody(body): JsonBody<AppStart>,
+) -> Result<Json<AppCode>> {
+	Ok(Json(AppCode {
+		code: lend(&server, &user, &body.challenge)?,
+	}))
+}
+
+/// The app's half: a session of its own by the browser's passkey, as old as the browser's
+/// sign-in, since nobody confirmed anything in the app.
+async fn app_finish(
+	State(server): ServerState,
+	Peer(peer): Peer,
+	headers: HeaderMap,
+	JsonBody(body): JsonBody<AppFinish>,
+) -> Result<Response> {
+	enabled(&server)?;
+	from_a_page(&headers)?;
+	let address = client(&server, &headers, peer);
+	wait(&server, None, address)?;
+	let Some(browser) = blocking(&server, move |server| {
+		lent(server, &body.code, &body.secret)
+	})
+	.await?
+	else {
+		server.auth.login.failed(None, address);
+		return Err(Error::Unauthorized(APP_CODE_OLD.into()));
+	};
+	let signed_in = Some(browser.signed_in);
+	open(
+		&server,
+		&headers,
+		browser.user,
+		browser.credential,
+		signed_in,
+	)
+	.await
 }
 
 async fn passkey_start(
@@ -454,7 +507,7 @@ async fn passkey_finish(
 		.await
 		.map_err(|error| sign_in_refused(&server.auth.login, error, address))?;
 	let session = passkey_credential(&signed_in.passkey);
-	open(&server, &headers, signed_in.user, session).await
+	open(&server, &headers, signed_in.user, session, None).await
 }
 
 async fn logout(

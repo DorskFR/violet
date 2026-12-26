@@ -2,7 +2,7 @@ use std::path::Path as FsPath;
 use std::sync::Arc;
 
 use axum::extract::multipart::Field;
-use axum::extract::{DefaultBodyLimit, Extension, Path};
+use axum::extract::{DefaultBodyLimit, Extension, Path, Query};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::json;
@@ -12,7 +12,7 @@ use violet_core::{hash, naming};
 
 use crate::app::blocking;
 use crate::auth::User;
-use crate::http::{Tenant, UPLOAD_LIMIT, Upload, id, writer};
+use crate::http::{Tenant, UPLOAD_LIMIT, Upload, Zone, id, writer};
 use crate::inbox::filing::{self, Became, Given};
 use crate::watcher::finished_name;
 use crate::{App, Error, Result, Server};
@@ -55,9 +55,11 @@ async fn file(
 	Extension(app): Tenant,
 	Extension(user): Extension<User>,
 	Path(raw): Path<String>,
+	Query(zone): Query<Zone>,
 	Upload(mut multipart): Upload,
 ) -> Result<Json<Became>> {
 	writer(&user)?;
+	let zone = zone.offset()?;
 	let number = id(&raw)?;
 	let broken = |error: axum::extract::multipart::MultipartError| {
 		Error::Invalid(format!("upload: {}", error.body_text()))
@@ -72,7 +74,7 @@ async fn file(
 		}
 	}
 	let became = blocking(&app, move |app| {
-		filing::file(app, user.name.as_deref(), number, &given)
+		filing::file(app, user.name.as_deref(), number, &given, zone)
 	})
 	.await?;
 	app.wake_watcher.notify_one();
