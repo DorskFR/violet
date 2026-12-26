@@ -943,12 +943,21 @@
 	"add_refused_size": "Not taken: at most 30 files and 190 MB at once.",
 	"add_refused_full": "Not taken: five shares are waiting already. Open violet and file them first.",
 	"add_refused_broken": "The share did not arrive. Share it again.",
-	"add_share_gone": "This share was taken already.",
+	"add_share_gone": "This share is not here any more. Share it again.",
 	"add_waiting": "{count} not filed yet",
 	"add_waiting_show": "Show",
 	"layout_unfiled_title": "{count} not filed yet",
 	"layout_unfiled_body": "They are only on this device. Signing out without filing them deletes them.",
 	"layout_unfiled_file": "File",
 	"layout_unfiled_throw": "Throw away and sign out",
-	"layout_unfiled_doubt": "violet does not answer, so it is not known whether they were filed. Nothing was deleted."
+	"layout_unfiled_doubt": "violet does not answer, so it is not known whether they were filed. Nothing was deleted.",
+	"layout_open_links_here": "Open violet links in the app",
+	"account_passkeys_in_browser": "Add passkeys in the browser. The app signs in with those.",
+	"login_app_hint": "The passkey is used in the browser, which then lets this app in.",
+	"login_no_browser": "No browser opened. Sign in with your password instead.",
+	"app_title": "Sign in to the violet app",
+	"app_wants_in": "The violet app on this phone asks to be signed in as you.",
+	"app_nobody_asked": "Nobody asked for this. Open the violet app and sign in from there.",
+	"app_let_in": "Let the app in",
+	"app_back": "Back to the app"
 }

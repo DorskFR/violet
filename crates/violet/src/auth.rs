@@ -13,7 +13,7 @@ use std::time::SystemTime;
 
 use axum::http::HeaderMap;
 use axum::http::header::{AUTHORIZATION, COOKIE};
-use kagi::{Kagi, Passkey, Settings, Url};
+use kagi::{AppCodes, Kagi, Passkey, Settings, Url};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use violet_core::{Clock, Sessions, Store, hash};
@@ -189,6 +189,10 @@ impl Account {
 /// What a session opened with this password names.
 pub fn password_credential(phc: &str) -> String {
 	format!("{PASSWORD_PREFIX}{}", hash::sha256(phc.as_bytes()))
+}
+
+pub fn by_passkey(credential: &str) -> bool {
+	credential.starts_with(PASSKEY_PREFIX)
 }
 
 pub fn passkey_credential(id: &[u8]) -> String {
@@ -671,6 +675,8 @@ pub struct Auth {
 	settings: Mutex<()>,
 	sessions: Sessions,
 	passkeys: OnceLock<Result<Kagi<String>, String>>,
+	/// Sign-ins on their way from the browser to the Android app: the hash of the browser's session.
+	pub(crate) app_codes: AppCodes<String>,
 	setup_token: Mutex<Option<String>>,
 	pub login: Login,
 	clock: Arc<dyn Clock>,
@@ -698,6 +704,7 @@ impl Auth {
 			settings: Mutex::new(()),
 			sessions: Sessions::new(store),
 			passkeys: OnceLock::new(),
+			app_codes: AppCodes::default(),
 			setup_token: Mutex::new(None),
 			login: Login::default(),
 			clock,

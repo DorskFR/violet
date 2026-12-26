@@ -121,9 +121,29 @@
 	});
 
 	const offerPasskey = $derived(
-		needsPasskey(me) && passkeysSupported() && !later && !path.startsWith('/account'),
+		needsPasskey(me) && !window.genkan && passkeysSupported() && !later && !path.startsWith('/account'),
 	);
 	const entry = $derived(onLogin ? null : signInEntry(session.login, me));
+	let linksElsewhere = $state(false);
+	async function checkLinks() {
+		const links = await window.genkan?.links().catch(() => null);
+		linksElsewhere = links?.known === true && !links.here;
+	}
+
+	$effect(() => {
+		if (!window.genkan) return;
+		void checkLinks();
+		document.addEventListener('visibilitychange', checkLinks);
+		return () => document.removeEventListener('visibilitychange', checkLinks);
+	});
+
+	// The app colours the phone's status bar by it.
+	$effect(() => {
+		theme.resolved;
+		const colour = getComputedStyle(document.body).backgroundColor;
+		document.querySelector('meta[name="theme-color"]')?.setAttribute('content', colour);
+	});
+
 	const base = $derived([
 		{
 			href: resolve('/'),
@@ -182,6 +202,16 @@
 						label: m.layout_account(),
 						icon: 'user' as const,
 						onselect: () => goto(resolve('/account')),
+					},
+				]
+			: []),
+		...(linksElsewhere
+			? [
+					{
+						id: 'links',
+						label: m.layout_open_links_here(),
+						icon: 'link' as const,
+						onselect: () => void window.genkan?.chooseLinks(),
 					},
 				]
 			: []),

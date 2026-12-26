@@ -5,12 +5,13 @@ use std::sync::PoisonError;
 
 use axum::body::Bytes;
 use serde::Serialize;
-use time::OffsetDateTime;
+use time::{OffsetDateTime, UtcOffset};
 use uuid::Uuid;
-use violet_core::{Filing, hash, naming};
+use violet_core::{Filing, hash};
 use violet_pdf::{detect, images_to_pdf, page_count};
 
 use super::delivery::{Delivery, Undelivered};
+use super::stamped_name;
 use crate::{App, Error, Result};
 
 pub struct Given {
@@ -61,7 +62,11 @@ impl From<Option<Filing>> for Became {
 }
 
 /// The files as they enter the inbox: all pictures as the pages of one PDF, the rest as given.
-fn files(given: &[Given], now: OffsetDateTime) -> Result<(Vec<(String, Bytes)>, u32)> {
+fn files(
+	given: &[Given],
+	now: OffsetDateTime,
+	zone: UtcOffset,
+) -> Result<(Vec<(String, Bytes)>, u32)> {
 	let (pictures, others): (Vec<&Given>, Vec<&Given>) = given
 		.iter()
 		.partition(|file| detect(&file.bytes).is_image());
@@ -71,13 +76,7 @@ fn files(given: &[Given], now: OffsetDateTime) -> Result<(Vec<(String, Bytes)>, 
 		let images: Vec<&[u8]> = pictures.iter().map(|file| &file.bytes[..]).collect();
 		let pdf = images_to_pdf(&images)?;
 		pages += page_count(&pdf)?;
-		let format =
-			time::macros::format_description!("[year]-[month]-[day] [hour][minute][second]");
-		let taken = now.format(&format).unwrap_or_default();
-		files.push((
-			naming::sanitize(&format!("Photo {taken}.pdf")),
-			Bytes::from(pdf),
-		));
+		files.push((stamped_name("Photo", now, zone), Bytes::from(pdf)));
 	}
 	for file in others {
 		pages += page_count(&file.bytes).unwrap_or(1);
@@ -95,7 +94,13 @@ fn digest(given: &[Given]) -> String {
 }
 
 /// Files `given` once, however often it is asked with this number.
-pub fn file(app: &App, uploader: Option<&str>, number: Uuid, given: &[Given]) -> Result<Became> {
+pub fn file(
+	app: &App,
+	uploader: Option<&str>,
+	number: Uuid,
+	given: &[Given],
+	zone: UtcOffset,
+) -> Result<Became> {
 	if given.is_empty() {
 		return Err(Error::Invalid("no file field in the upload".into()));
 	}
@@ -104,7 +109,7 @@ pub fn file(app: &App, uploader: Option<&str>, number: Uuid, given: &[Given]) ->
 	}
 	let number = number.to_string();
 	let digest = digest(given);
-	let (files, pages) = files(given, app.now())?;
+	let (files, pages) = files(given, app.now(), zone)?;
 	let documents = files.len() as u32;
 
 	let _one = app.filing.lock().unwrap_or_else(PoisonError::into_inner);

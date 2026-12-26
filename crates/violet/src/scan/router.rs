@@ -12,7 +12,7 @@ use serde_json::json;
 
 use crate::app::blocking;
 use crate::auth::User;
-use crate::http::{JsonBody, Tenant, admin, id, number, writer};
+use crate::http::{JsonBody, Tenant, Zone, admin, id, number, writer};
 use crate::{Error, Result, Server, scan};
 
 pub fn router() -> Router<Arc<Server>> {
@@ -130,8 +130,10 @@ async fn scan_finish(
 	Extension(app): Tenant,
 	Extension(user): Extension<User>,
 	Path(raw): Path<String>,
+	Query(zone): Query<Zone>,
 ) -> Result<Json<scan::Finished>> {
-	Ok(Json(scan::finish(&app, &user, id(&raw)?).await?))
+	let zone = zone.offset()?;
+	Ok(Json(scan::finish(&app, &user, id(&raw)?, zone).await?))
 }
 
 async fn scan_discard(

@@ -50,9 +50,13 @@ impl Phone {
 	}
 
 	async fn send(&self, method: &str, number: Uuid, body: Body) -> (StatusCode, Value) {
+		self.send_to(method, &number.to_string(), body).await
+	}
+
+	async fn send_to(&self, method: &str, path: &str, body: Body) -> (StatusCode, Value) {
 		let request = Request::builder()
 			.method(method)
-			.uri(format!("/api/filings/{number}"))
+			.uri(format!("/api/filings/{path}"))
 			.header(
 				header::CONTENT_TYPE,
 				format!("multipart/form-data; boundary={BOUNDARY}"),
@@ -225,5 +229,45 @@ async fn what_cannot_be_read_is_refused_and_the_number_stays_free() {
 	assert_eq!(
 		phone.file(number, &[("a.jpg", &page)]).await.0,
 		StatusCode::OK
+	);
+}
+
+#[tokio::test]
+async fn a_photo_is_named_and_dated_by_the_day_of_who_files_it() {
+	let phone = Phone::new();
+	let clock = &phone.harness.clock;
+	clock.set(time::macros::datetime!(2026-12-26 16:55:02 UTC));
+	let page = photo(10, 300, 600);
+	for (zone, name) in [
+		("?utc_offset=%2B09:00", "Photo 2026-12-27 015502.pdf"),
+		("?utc_offset=-10:00", "Photo 2026-12-26 065502.pdf"),
+		("", "Photo 2026-12-26 165502.pdf"),
+	] {
+		let number = Uuid::new_v4();
+		let path = format!("{number}{zone}");
+		let (status, answer) = phone
+			.send_to("POST", &path, Body::from(multipart(&[("a.jpg", &page)])))
+			.await;
+		assert_eq!(status, StatusCode::OK, "{answer}");
+		assert_eq!(phone.harness.inbox(), [name]);
+		std::fs::remove_file(phone.harness.app.library.inbox().join(name)).unwrap();
+	}
+	let bad = format!("{}?utc_offset=Tokyo", Uuid::new_v4());
+	let (status, _) = phone
+		.send_to("POST", &bad, Body::from(multipart(&[("a.jpg", &page)])))
+		.await;
+	assert_eq!(status, StatusCode::BAD_REQUEST);
+
+	let path = format!("{}?utc_offset=%2B09:00", Uuid::new_v4());
+	phone
+		.send_to("POST", &path, Body::from(multipart(&[("a.jpg", &page)])))
+		.await;
+	let name = std::path::PathBuf::from("Photo 2026-12-27 015502.pdf");
+	violet::pipeline::ingest(&phone.harness.app, &name)
+		.await
+		.unwrap();
+	assert_eq!(
+		phone.harness.documents()[0].1.date.as_deref(),
+		Some("2026-12-27")
 	);
 }

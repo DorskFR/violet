@@ -116,6 +116,17 @@ describe('filing a paper', () => {
 		expect((await soon(send(api, store, paper, render))).state).toBe('doubt');
 	});
 
+	it('says which picture cannot be read, and keeps the paper', async () => {
+		const paper = receipt();
+		const { kept, store } = browser(paper);
+		const { api, sent } = server({});
+		const end = await soon(send(api, store, paper, () => Promise.reject(new Error('broken'))));
+		expect(end).toMatchObject({ state: 'kept' });
+		expect((end as { reason: string }).reason).toContain('a.jpg');
+		expect(sent).toHaveLength(0);
+		expect(kept.get(paper.number)?.sent).toBeNull();
+	});
+
 	it('opens one photo at a time', async () => {
 		const paper = newPaper(
 			'sam',

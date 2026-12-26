@@ -1,3 +1,4 @@
+import { m } from '#lib/paraglide/messages.js';
 import { ApiError } from './api';
 import type { FilingAnswer } from './api-types';
 
@@ -96,7 +97,15 @@ export async function send(
 	const again = paper.sent !== null;
 	const sent = paper.sent ?? [];
 	// One after the other: an open photo takes about 50 MB.
-	if (!again) for (const page of paper.pages) sent.push(await render(page));
+	if (!again) {
+		for (const page of paper.pages) {
+			try {
+				sent.push(await render(page));
+			} catch {
+				return { state: 'kept', paper, reason: m.add_unreadable({ name: page.name }) };
+			}
+		}
+	}
 	const going: Paper = { ...paper, sent };
 	await store.put(going);
 	const files = sent.map(({ name, blob }) => new File([blob], name, { type: blob.type }));

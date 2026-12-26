@@ -537,10 +537,12 @@ async fn a_session_collects_pages_and_finishes_into_one_pdf_in_the_inbox() {
 	assert_eq!(second.pages.len(), 2);
 
 	assert!(matches!(
-		finish(&app, &sam, session.id).await,
+		finish(&app, &sam, session.id, time::UtcOffset::UTC).await,
 		Err(Error::NotFound(_))
 	));
-	let finished = finish(&app, &alex, session.id).await.unwrap();
+	let finished = finish(&app, &alex, session.id, time::UtcOffset::UTC)
+		.await
+		.unwrap();
 	assert_eq!(finished.pages, 2);
 	assert!(matches!(
 		app.scans.view(session.id, &alex),
@@ -604,11 +606,13 @@ async fn a_scan_is_finished_into_the_inbox_of_the_user_who_scanned_only() {
 		.unwrap();
 	for (library, who) in [(&alexs, &alex), (&alexs, &sam), (&sams, &alex)] {
 		assert!(matches!(
-			finish(library, who, session.id).await,
+			finish(library, who, session.id, time::UtcOffset::UTC).await,
 			Err(Error::NotFound(_))
 		));
 	}
-	let finished = finish(&sams, &sam, session.id).await.unwrap();
+	let finished = finish(&sams, &sam, session.id, time::UtcOffset::UTC)
+		.await
+		.unwrap();
 	let pdf = std::fs::read(dir.path().join("users/sam/inbox").join(&finished.file)).unwrap();
 	assert!(
 		std::fs::read_dir(alexs.library.inbox())
@@ -631,7 +635,7 @@ async fn sessions_are_bounded_discarded_and_expire() {
 		.collect();
 	assert!(matches!(app.scans.create(&alex), Err(Error::Conflict(_))));
 	assert!(matches!(
-		finish(&app, &alex, sessions[0].id).await,
+		finish(&app, &alex, sessions[0].id, time::UtcOffset::UTC).await,
 		Err(Error::Invalid(_))
 	));
 	app.scans.discard(sessions[0].id, &alex).unwrap();

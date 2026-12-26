@@ -1303,3 +1303,102 @@ async fn an_invite_ends_after_a_week_with_a_password_or_when_withdrawn() {
 	api.harness.clock.advance(time::Duration::days(7));
 	assert!(!works(&lee).await);
 }
+
+fn app_secret() -> (&'static str, String) {
+	let secret = "what only the app knows";
+	(secret, base64url(&sha256(secret.as_bytes())))
+}
+
+#[tokio::test]
+async fn a_browsers_passkey_sign_in_reaches_the_app_that_asked_once_and_ends_with_the_passkey() {
+	let (api, alex, phone, _) = with_phones().await;
+	let sessions = api.harness.app.auth.sessions();
+	let (secret, challenge) = app_secret();
+	let start = async |who: As<'_>| {
+		let body = json!({"challenge": challenge});
+		api.call("POST", "/api/auth/app/start", body, who).await
+	};
+	let finish = async |code: &Value, secret: &str| {
+		let body = json!({"code": code, "secret": secret});
+		api.call("POST", "/api/auth/app/finish", body, As::Page)
+			.await
+	};
+	let code = async |browser: &Browser| {
+		let answer = start(As::Browser(browser)).await;
+		assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.json());
+		answer.json()["code"].clone()
+	};
+	let signed_in = |ago: i64| {
+		let now = api.harness.app.now().unix_timestamp();
+		let key = violet::auth::passkey_credential(&phone.id);
+		let (cookie, session) = login::open_session(
+			sessions,
+			now,
+			"alex",
+			key,
+			"test".into(),
+			None,
+			Some(now - ago),
+		)
+		.unwrap();
+		let csrf = session.csrf;
+		(Browser { cookie, csrf }, session.hash)
+	};
+
+	assert_eq!(start(As::Nobody).await.status, StatusCode::UNAUTHORIZED);
+	assert_eq!(
+		start(As::Browser(&alex)).await.status,
+		StatusCode::FORBIDDEN,
+		"signed in with a password"
+	);
+	let (browser, _) = signed_in(0);
+	assert_eq!(
+		start(As::Cookie(&browser)).await.status,
+		StatusCode::FORBIDDEN,
+		"without the CSRF token"
+	);
+	let once = code(&browser).await;
+	let app = finish(&once, secret).await.browser();
+	assert_ne!(app.cookie, browser.cookie);
+	assert_eq!(api.ok("/api/me", As::Browser(&app)).await["name"], "alex");
+	assert_eq!(finish(&once, secret).await.status, StatusCode::UNAUTHORIZED);
+	let caught = code(&browser).await;
+	assert_eq!(
+		finish(&caught, "another app's").await.status,
+		StatusCode::UNAUTHORIZED
+	);
+
+	assert_eq!(
+		start(As::Browser(&signed_in(11 * 60).0)).await.status,
+		StatusCode::FORBIDDEN,
+		"an old sign-in lends nothing"
+	);
+	let (older, _) = signed_in(9 * 60);
+	let app_later = finish(&code(&older).await, secret).await.browser();
+	let hash = violet_core::hash::sha256(app_later.cookie.as_bytes());
+	let age =
+		api.harness.app.now().unix_timestamp() - sessions.get(&hash).unwrap().unwrap().signed_in;
+	assert!(
+		(9 * 60..11 * 60).contains(&age),
+		"as old as the browser's: {age}"
+	);
+
+	let (gone, hash) = signed_in(0);
+	let late = code(&gone).await;
+	sessions.delete(&hash).unwrap();
+	assert_eq!(finish(&late, secret).await.status, StatusCode::UNAUTHORIZED);
+
+	let removed = api
+		.call(
+			"DELETE",
+			"/api/account/passkeys/phone",
+			json!({}),
+			As::Browser(&alex),
+		)
+		.await;
+	assert_eq!(removed.status, StatusCode::OK);
+	assert_eq!(
+		api.get("/api/me", As::Browser(&app)).await.status,
+		StatusCode::UNAUTHORIZED
+	);
+}

@@ -59,6 +59,8 @@ describe('the share worker', () => {
 		const answer = await send(share([pdf(), new File(['x'], 'a.png', { type: 'image/png' })]));
 		expect(answer?.status).toBe(303);
 		expect(kept[0]?.files.map((f) => f.name)).toEqual(['bill.pdf', 'a.png']);
+		expect(kept[0]?.files.some((f) => f.blob instanceof File)).toBe(false);
+		expect(await kept[0]?.files[0]?.blob.text()).toBe('%PDF-');
 		expect(answer?.headers.get('location')).toBe(`${ORIGIN}/add?share=${kept[0]?.id}`);
 	});
 

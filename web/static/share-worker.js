@@ -56,7 +56,14 @@ async function take(request) {
 		const bytes = files.reduce((sum, file) => sum + file.size, 0);
 		if (files.length === 0 || files.length < given.length) return show('refused=type');
 		if (files.length > MAX_FILES || bytes > MAX_BYTES) return show('refused=size');
-		const id = await keep(files.map((file) => ({ name: file.name, blob: file })));
+		// Chromium stores a file straight from a form with the size 0: store its bytes.
+		const kept = [];
+		for (const file of files) {
+			const blob = new Blob([await file.arrayBuffer()], { type: file.type });
+			if (blob.size !== file.size) return show('refused=broken');
+			kept.push({ name: file.name, blob });
+		}
+		const id = await keep(kept);
 		return show(id ? `share=${id}` : 'refused=full');
 	} catch {
 		return show('refused=broken');

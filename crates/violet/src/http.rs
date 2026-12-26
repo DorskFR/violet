@@ -131,6 +131,22 @@ impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for JsonBody<T> {
 	}
 }
 
+/// The time zone of the page, `utc_offset=+09:00` in the query; UTC without it.
+#[derive(serde::Deserialize)]
+pub(crate) struct Zone {
+	utc_offset: Option<String>,
+}
+
+impl Zone {
+	pub fn offset(&self) -> Result<time::UtcOffset> {
+		self.utc_offset
+			.as_deref()
+			.map_or(Ok(time::UtcOffset::UTC), |raw| {
+				crate::connectors::schedule::parse_offset(raw).map_err(Error::Invalid)
+			})
+	}
+}
+
 /// A `multipart/form-data` body.
 pub(crate) struct Upload(pub Multipart);
 
