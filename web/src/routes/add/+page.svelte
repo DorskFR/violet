@@ -95,15 +95,17 @@
 		{:else}
 			<Text as="p" tone="muted">{m.add_empty_description()}</Text>
 		{/each}
+		{#if waiting.length === 0}
 		<div class="new">
 			<PhotoButton
 				camera
 				label={m.add_take_photo()}
-				variant={waiting.length ? 'default' : 'primary'}
+				variant="primary"
 				onfiles={add}
 			/>
 			<PhotoButton multiple label={m.add_choose()} onfiles={add} />
 		</div>
+		{/if}
 	{/if}
 </div>
 

@@ -116,6 +116,27 @@ describe('filing a paper', () => {
 		expect((await soon(send(api, store, paper, render))).state).toBe('doubt');
 	});
 
+	it('opens one photo at a time', async () => {
+		const paper = newPaper(
+			'sam',
+			'camera',
+			['a', 'b', 'c'].map((name) => newPage(name, new Blob([name]))),
+		);
+		const { store } = browser(paper);
+		const { api, sent } = server({ file: [is('filed')] });
+		let open = 0;
+		let most = 0;
+		const slow = async (page: Page) => {
+			most = Math.max(most, ++open);
+			await new Promise((done) => setTimeout(done, 100));
+			open--;
+			return render(page);
+		};
+		expect((await soon(send(api, store, paper, slow))).state).toBe('filed');
+		expect(most).toBe(1);
+		expect(sent[0]?.[1]).toEqual(['a', 'b', 'c']);
+	});
+
 	it('sends the same bytes under the same number again', async () => {
 		const paper = receipt();
 		const { store } = browser(paper);
@@ -181,6 +202,6 @@ describe('a paper in doubt', () => {
 });
 
 it('a picture is only ever made smaller', () => {
-	expect(scaled(4000, 3000)).toEqual({ width: 2600, height: 1950 });
+	expect(scaled(4000, 3000)).toEqual({ width: 3508, height: 2631 });
 	expect(scaled(800, 600)).toEqual({ width: 800, height: 600 });
 });

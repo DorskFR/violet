@@ -1338,3 +1338,30 @@ fn handles_encryption_with_an_empty_user_password() {
 	assert_eq!(texts(&encrypted), ["one", "two", "three"]);
 	edits_cleanly(&encrypted);
 }
+
+#[test]
+fn the_same_photos_give_the_same_bytes_and_every_page_in_order() {
+	let jpeg = encoded(DynamicImage::ImageRgb8(quadrants()), ImageFormat::Jpeg);
+	let turned = with_exif_orientation(&jpeg, 6);
+	let png = png_bytes(DynamicImage::ImageRgb8(RgbImage::new(20, 90)));
+	let photos: [&[u8]; 3] = [&jpeg, &turned, &png];
+	let first = violet_pdf::images_to_pdf(&photos).unwrap();
+	std::thread::sleep(std::time::Duration::from_millis(1100));
+	assert!(first == violet_pdf::images_to_pdf(&photos).unwrap());
+	let sizes: Vec<bool> = Document::load_mem(&first)
+		.unwrap()
+		.get_pages()
+		.values()
+		.map(|id| {
+			let page = Document::load_mem(&first).unwrap();
+			let side =
+				|at: usize| match &page.get_dictionary(*id).unwrap().get(b"MediaBox").unwrap() {
+					Object::Array(sides) => sides[at].as_float().unwrap(),
+					other => panic!("{other:?}"),
+				};
+			side(2) > side(3)
+		})
+		.collect();
+	assert_eq!(sizes, [true, false, false], "wide, turned upright, tall");
+	assert!(violet_pdf::images_to_pdf(&[]).is_err());
+}

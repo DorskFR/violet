@@ -94,7 +94,9 @@ export async function send(
 	render: (page: Page) => Promise<{ name: string; blob: Blob }>,
 ): Promise<Outcome> {
 	const again = paper.sent !== null;
-	const sent = paper.sent ?? (await Promise.all(paper.pages.map(render)));
+	const sent = paper.sent ?? [];
+	// One after the other: an open photo takes about 50 MB.
+	if (!again) for (const page of paper.pages) sent.push(await render(page));
 	const going: Paper = { ...paper, sent };
 	await store.put(going);
 	const files = sent.map(({ name, blob }) => new File([blob], name, { type: blob.type }));
@@ -158,7 +160,8 @@ export async function throwAway(
 	return { state: 'gone' };
 }
 
-export const LONG_SIDE = 2600;
+/** The long side of A4 at 300 dpi: the photo itself is not kept. */
+export const LONG_SIDE = 3508;
 export const JPEG_QUALITY = 0.82;
 
 export function scaled(width: number, height: number): { width: number; height: number } {

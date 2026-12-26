@@ -1092,7 +1092,7 @@ pub(crate) fn deliver(
 	app.state.connector_deliver(row, Some(hint), owner)?;
 	if let Err(error) = delivery.place() {
 		app.state.forget_file(&sha256)?;
-		return Err(error);
+		return Err(error.into());
 	}
 	Ok(())
 }

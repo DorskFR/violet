@@ -10,7 +10,7 @@ use uuid::Uuid;
 use violet_core::{Filing, hash, naming};
 use violet_pdf::{detect, images_to_pdf, page_count};
 
-use super::delivery::Delivery;
+use super::delivery::{Delivery, Undelivered};
 use crate::{App, Error, Result};
 
 pub struct Given {
@@ -128,22 +128,32 @@ pub fn file(app: &App, uploader: Option<&str>, number: Uuid, given: &[Given]) ->
 		// The same bytes twice in the inbox end as one document.
 		Some(Filing::Placing { .. }) | None => {}
 	}
-	if let Err(error) = place(app, uploader, &files) {
-		if known.is_none() {
-			app.state.filing_undone(&number)?;
-		}
-		return Err(error);
+	if let Err(undelivered) = place(app, uploader, &files) {
+		return Err(not_placed(app, &number, known.is_none(), undelivered));
 	}
 	app.state.filing_done(&number, documents, pages)?;
 	became_of(app, &number)
 }
 
-fn place(app: &App, uploader: Option<&str>, files: &[(String, Bytes)]) -> Result<()> {
+/// Frees the number only when it is certain that nothing of it is in the inbox.
+fn not_placed(app: &App, number: &str, first: bool, undelivered: Undelivered) -> Error {
+	if first
+		&& !undelivered.left
+		&& let Err(error) = app.state.filing_undone(number)
+	{
+		tracing::warn!(%error, "a filing that failed stays unsure");
+	}
+	undelivered.error
+}
+
+fn place(app: &App, uploader: Option<&str>, files: &[(String, Bytes)]) -> Result<(), Undelivered> {
 	let mut delivery = Delivery::new(app);
 	for (name, bytes) in files {
 		let sha256 = delivery.write(name, bytes)?;
 		if let Some(uploader) = uploader {
-			app.state.set_uploader(&sha256, uploader)?;
+			app.state
+				.set_uploader(&sha256, uploader)
+				.map_err(Error::from)?;
 		}
 	}
 	delivery.place()
@@ -164,4 +174,31 @@ pub fn cancel(app: &App, number: Uuid) -> Result<Became> {
 		.state
 		.filing_cancel(&number.to_string(), app.now().unix_timestamp())?;
 	Ok(Some(known).into())
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn a_number_is_free_again_only_when_nothing_of_it_is_left() {
+		let dir = tempfile::tempdir().unwrap();
+		let app = App::open(dir.path().join("root"), crate::Models::default()).unwrap();
+		for (first, left, state) in [
+			(true, false, Ending::Unknown),
+			(true, true, Ending::Unsure),
+			(false, false, Ending::Unsure),
+		] {
+			let number = Uuid::new_v4();
+			app.state.filing_begin(&number.to_string(), "d", 1).unwrap();
+			let error = Error::Internal("the disk is full".into());
+			not_placed(
+				&app,
+				&number.to_string(),
+				first,
+				Undelivered { error, left },
+			);
+			assert_eq!(became(&app, number).unwrap().state, state);
+		}
+	}
 }

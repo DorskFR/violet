@@ -180,11 +180,13 @@
 		</Callout>
 	{/if}
 
-	<div class="actions">
+	<div class="actions bar">
 		<Button variant="ghost" disabled={busy} onclick={() => (throwing = true)}>
 			{m.add_throw_away()}
 		</Button>
-		<PhotoButton camera label={m.add_another_page()} onfiles={add} disabled={busy} />
+		{#if !inDoubt}
+			<PhotoButton camera label={m.add_another_page()} onfiles={add} disabled={busy} />
+		{/if}
 		<Button variant="primary" loading={filing} disabled={busy} onclick={file}>
 			{filing ? m.add_filing() : inDoubt ? m.add_try_again() : m.add_file()}
 		</Button>
@@ -236,5 +238,11 @@
 		justify-content: flex-end;
 		gap: var(--sp-2);
 		padding-block-start: var(--sp-2);
+	}
+	.bar {
+		position: sticky;
+		inset-block-end: 0;
+		padding-block: var(--sp-2) calc(var(--sp-2) + var(--safe-bottom, 0px));
+		background: var(--surface-fill);
 	}
 </style>
