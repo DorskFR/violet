@@ -414,7 +414,9 @@ in. `token` is the setup token: `VIOLET_SETUP_TOKEN`, else the one violet writes
 `.setup-token` at the root while setup is open (`violet setup-token` prints it; never
 logged), deleted once setup is done. A wrong token is 403 and counts against the client. Only
 the implicit admin may (403 otherwise), and only while no account has a credential (409,
-checked again when the passkey is stored). **An app beside the site** can't use the site's passkeys. It opens `/app#<challenge>` in the
+checked again when the passkey is stored).
+
+**An app beside the site** can't use the site's passkeys. It opens `/app#<challenge>` in the
 browser, the challenge being the SHA-256 of a secret in base64url. The page signs in with a passkey,
 `app/start` gives it a code, good once and for a minute, and the app trades code and secret at `app/finish` for a
 session of its own. That session is as old as the browser's sign-in and ends with the same passkey.
