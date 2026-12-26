@@ -59,6 +59,7 @@ import type {
 	UserPatch,
 	Users,
 } from './api-types';
+import { offsetText } from './connectors';
 
 export type * from './api-types';
 
@@ -216,6 +217,10 @@ export function pageSrcset(
 	return widths.map((w) => `${pageUrl(id, page, w, version)} ${w}w`).join(', ');
 }
 
+/** The server names a photo or a scan by the day it is here. */
+const zone = () =>
+	new URLSearchParams({ utc_offset: offsetText(new Date().getTimezoneOffset()) }).toString();
+
 const filing = (number: string) => `/api/filings/${encodeURIComponent(number)}`;
 
 const scan = (id: string) => `/api/scans/${encodeURIComponent(id)}`;
@@ -263,7 +268,7 @@ export const api = {
 	file: (number: string, files: File[], signal?: AbortSignal) => {
 		const form = new FormData();
 		for (const file of files) form.append('file', file, file.name);
-		return request<FilingAnswer>('POST', filing(number), form, signal);
+		return request<FilingAnswer>('POST', `${filing(number)}?${zone()}`, form, signal);
 	},
 	filing: (number: string, signal?: AbortSignal) =>
 		request<FilingAnswer>('GET', filing(number), undefined, signal),
@@ -404,7 +409,7 @@ export const api = {
 	scanSession: (id: string) => request<ScanSession>('GET', scan(id)),
 	scanPage: (id: string, page: ScanRequest) =>
 		request<ScanSession>('POST', `${scan(id)}/pages`, page),
-	finishScan: (id: string) => request<ScanFinished>('POST', `${scan(id)}/finish`),
+	finishScan: (id: string) => request<ScanFinished>('POST', `${scan(id)}/finish?${zone()}`),
 	discardScan: (id: string) => request<{ id: string; discarded: boolean }>('DELETE', scan(id)),
 };
 

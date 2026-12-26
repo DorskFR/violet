@@ -12,14 +12,15 @@ use std::time::Duration;
 
 use sane::{Connection, Constraint, Format, Frame, Host, OptionDescriptor, Timeouts, Value};
 use serde::{Deserialize, Serialize};
-use time::OffsetDateTime;
+use time::{OffsetDateTime, UtcOffset};
 use tokio::sync::Semaphore;
 use uuid::Uuid;
-use violet_core::{Clock, hash, naming};
+use violet_core::{Clock, hash};
 use violet_pdf::{Pixels, Raster, ScannedPage};
 
 use crate::app::blocking;
 use crate::auth::User;
+use crate::inbox::stamped_name;
 use crate::{App, Error, Result};
 
 pub const HOSTS_FILE: &str = ".scanners.json";
@@ -983,13 +984,7 @@ pub struct Finished {
 	pub pages: usize,
 }
 
-fn file_name(now: OffsetDateTime) -> String {
-	let format = time::macros::format_description!("[year]-[month]-[day] [hour][minute][second]");
-	let now = now.format(&format).unwrap_or_default();
-	naming::sanitize(&format!("Scan {now}.pdf"))
-}
-
-fn deliver(app: &App, user: &User, pdf: &[u8]) -> Result<PathBuf> {
+fn deliver(app: &App, user: &User, pdf: &[u8], zone: UtcOffset) -> Result<PathBuf> {
 	let inbox = app.library.inbox();
 	let temp = inbox.join(format!(".scan-{}.part", Uuid::new_v4().simple()));
 	let written = (|| {
@@ -1001,7 +996,7 @@ fn deliver(app: &App, user: &User, pdf: &[u8]) -> Result<PathBuf> {
 		}
 		Ok(app
 			.library
-			.into_inbox(&temp, Path::new(&file_name(app.now())))?)
+			.into_inbox(&temp, Path::new(&stamped_name("Scan", app.now(), zone)))?)
 	})();
 	if written.is_err() {
 		let _ = std::fs::remove_file(&temp);
@@ -1009,7 +1004,7 @@ fn deliver(app: &App, user: &User, pdf: &[u8]) -> Result<PathBuf> {
 	written
 }
 
-pub async fn finish(app: &Arc<App>, user: &User, id: Uuid) -> Result<Finished> {
+pub async fn finish(app: &Arc<App>, user: &User, id: Uuid, zone: UtcOffset) -> Result<Finished> {
 	let owner = user.name.as_deref().unwrap_or(crate::auth::IMPLICIT_USER);
 	if app
 		.user
@@ -1025,7 +1020,7 @@ pub async fn finish(app: &Arc<App>, user: &User, id: Uuid) -> Result<Finished> {
 	let delivered = blocking(app, move |app| {
 		let images: Vec<ScannedPage> = held.iter().map(|page| page.image.clone()).collect();
 		let pdf = violet_pdf::scans_to_pdf(&images)?;
-		deliver(app, &owner, &pdf)
+		deliver(app, &owner, &pdf, zone)
 	})
 	.await;
 	let count = pages.len();
