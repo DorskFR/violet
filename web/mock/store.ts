@@ -9,6 +9,7 @@ import type {
 	Entry,
 	Facet,
 	Facets,
+	FilingAnswer,
 	Hit,
 	Job,
 	SearchResult,
@@ -607,6 +608,25 @@ export class MockStore {
 	upload(files: number): { queued: number } {
 		this.inbox += files;
 		return { queued: files };
+	}
+
+	private filings = new Map<string, FilingAnswer>();
+
+	filing(method: string, number: string, files: number): FilingAnswer {
+		const known = this.filings.get(number);
+		if (method === 'GET') return known ?? { state: 'unknown', documents: 0, pages: 0 };
+		if (method === 'DELETE') {
+			const ended = known ?? { state: 'cancelled', documents: 0, pages: 0 };
+			this.filings.set(number, ended);
+			return ended;
+		}
+		if (known?.state === 'cancelled') throw new MockError(409, 'this filing was thrown away');
+		if (known) return known;
+		if (files === 0) throw new MockError(400, 'no file field in the upload');
+		const filed: FilingAnswer = { state: 'filed', documents: 1, pages: files };
+		this.filings.set(number, filed);
+		this.inbox += 1;
+		return filed;
 	}
 
 	activity(limit: number): ActivityItem[] {

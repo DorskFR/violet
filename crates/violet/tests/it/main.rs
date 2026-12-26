@@ -2,6 +2,7 @@ mod accounts;
 mod api;
 mod common;
 mod connectors;
+mod filing;
 mod inbox;
 mod integrity;
 mod layers;

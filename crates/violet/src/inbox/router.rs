@@ -2,8 +2,8 @@ use std::path::Path as FsPath;
 use std::sync::Arc;
 
 use axum::extract::multipart::Field;
-use axum::extract::{DefaultBodyLimit, Extension};
-use axum::routing::post;
+use axum::extract::{DefaultBodyLimit, Extension, Path};
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::json;
 use tokio::io::AsyncWriteExt;
@@ -12,15 +12,71 @@ use violet_core::{hash, naming};
 
 use crate::app::blocking;
 use crate::auth::User;
-use crate::http::{Tenant, UPLOAD_LIMIT, Upload};
+use crate::http::{Tenant, UPLOAD_LIMIT, Upload, id, writer};
+use crate::inbox::filing::{self, Became, Given};
 use crate::watcher::finished_name;
 use crate::{App, Error, Result, Server};
 
 pub fn router() -> Router<Arc<Server>> {
-	Router::new().route(
-		"/upload",
-		post(upload).layer(DefaultBodyLimit::max(UPLOAD_LIMIT)),
-	)
+	Router::new()
+		.route(
+			"/upload",
+			post(upload).layer(DefaultBodyLimit::max(UPLOAD_LIMIT)),
+		)
+		.route(
+			"/filings/{number}",
+			get(became)
+				.post(file)
+				.delete(cancel)
+				.layer(DefaultBodyLimit::max(UPLOAD_LIMIT)),
+		)
+}
+
+async fn became(Extension(app): Tenant, Path(raw): Path<String>) -> Result<Json<Became>> {
+	let number = id(&raw)?;
+	Ok(Json(
+		blocking(&app, move |app| filing::became(app, number)).await?,
+	))
+}
+
+async fn cancel(
+	Extension(app): Tenant,
+	Extension(user): Extension<User>,
+	Path(raw): Path<String>,
+) -> Result<Json<Became>> {
+	writer(&user)?;
+	let number = id(&raw)?;
+	Ok(Json(
+		blocking(&app, move |app| filing::cancel(app, number)).await?,
+	))
+}
+
+async fn file(
+	Extension(app): Tenant,
+	Extension(user): Extension<User>,
+	Path(raw): Path<String>,
+	Upload(mut multipart): Upload,
+) -> Result<Json<Became>> {
+	writer(&user)?;
+	let number = id(&raw)?;
+	let broken = |error: axum::extract::multipart::MultipartError| {
+		Error::Invalid(format!("upload: {}", error.body_text()))
+	};
+	let mut given = Vec::new();
+	while let Some(field) = multipart.next_field().await.map_err(broken)? {
+		if field.name() == Some("file") {
+			given.push(Given {
+				name: upload_name(field.file_name()),
+				bytes: field.bytes().await.map_err(broken)?,
+			});
+		}
+	}
+	let became = blocking(&app, move |app| {
+		filing::file(app, user.name.as_deref(), number, &given)
+	})
+	.await?;
+	app.wake_watcher.notify_one();
+	Ok(Json(became))
 }
 
 /// A name for an uploaded file that is one plain path component.

@@ -379,7 +379,7 @@ pub(crate) fn deliver(
 		for (sha256, _) in &hints {
 			app.state.forget_file(sha256)?;
 		}
-		return Err(error);
+		return Err(error.into());
 	}
 	Ok(id)
 }

@@ -20,6 +20,26 @@ pub struct Delivery<'a> {
 	files: Vec<File>,
 }
 
+/// Why a delivery did not go in.
+#[derive(Debug)]
+pub struct Undelivered {
+	pub error: Error,
+	/// One of its files could not be taken out of the inbox again, and may be filed.
+	pub left: bool,
+}
+
+impl From<Error> for Undelivered {
+	fn from(error: Error) -> Self {
+		Self { error, left: false }
+	}
+}
+
+impl From<Undelivered> for Error {
+	fn from(undelivered: Undelivered) -> Self {
+		undelivered.error
+	}
+}
+
 fn failed(name: &str, error: impl std::fmt::Display) -> Error {
 	Error::Internal(format!("cannot write {name} to the inbox: {error}"))
 }
@@ -53,19 +73,25 @@ impl<'a> Delivery<'a> {
 
 	/// Gives every file its name in the inbox. When one cannot have it, those before it are
 	/// taken out again.
-	pub fn place(self) -> Result<()> {
+	pub fn place(self) -> Result<(), Undelivered> {
 		let library = &self.app.library;
 		let mut placed: Vec<(PathBuf, &str)> = Vec::new();
 		for file in &self.files {
 			match library.into_inbox(&file.temp, Path::new(&file.name)) {
 				Ok(path) => placed.push((path, &file.sha256)),
 				Err(error) => {
+					let mut left = false;
 					for (path, sha256) in placed {
-						if let Err(error) = library.release_inbox(&path, sha256) {
-							tracing::warn!(%error, "a file of a failed delivery stays in the inbox");
+						let out = library.release_inbox(&path, sha256);
+						if !matches!(out, Ok(true)) {
+							left = true;
+							tracing::warn!(?out, "a file of a failed delivery stays in the inbox");
 						}
 					}
-					return Err(failed(&file.name, error));
+					return Err(Undelivered {
+						error: failed(&file.name, error),
+						left,
+					});
 				}
 			}
 		}
@@ -209,6 +235,22 @@ mod tests {
 			});
 			assert_eq!(inbox(&app), names);
 			names.iter().for_each(|name| recorded(name));
+		}
+	}
+
+	#[test]
+	fn a_failed_delivery_says_when_a_file_of_it_stays() {
+		let (_dir, app) = open();
+		for changed in [false, true] {
+			let mut delivery = Delivery::new(&app);
+			delivery.write("a.pdf", b"a").unwrap();
+			delivery.write(&"x".repeat(300), b"b").unwrap();
+			if changed {
+				// As if another program had written over it: it is not ours to take out.
+				delivery.files[0].sha256 = hash::sha256(b"another");
+			}
+			assert_eq!(delivery.place().unwrap_err().left, changed);
+			assert_eq!(inbox(&app).len(), usize::from(changed));
 		}
 	}
 

@@ -7,6 +7,7 @@
 		Icon,
 		Link,
 		Menu,
+		Modal,
 		NavBar,
 		ThemePicker,
 		Toaster,
@@ -24,9 +25,16 @@
 	import { addPasskey } from '#lib/passkeys';
 	import { loadLogin, session, signedInAs } from '#lib/session.svelte.ts';
 	import { passkeyError, passkeysSupported } from '@dorsk/kagi';
+	import { type Paper, throwAway } from '#lib/papers';
+	import { papers } from '#lib/papers-db';
 	import { canWrite } from '#lib/users';
 
 	let { children } = $props();
+
+	// Not in a private window or over plain http: sharing needs it, nothing else does.
+	navigator.serviceWorker
+		?.register('/share-worker.js', { updateViaCache: 'none' })
+		.catch(() => {});
 
 	if (!localStorage.getItem('tsumikit-theme')) {
 		theme.hydrate({ mode: 'auto', light: 'light', dark: 'dark' });
@@ -61,6 +69,34 @@
 	function notNow() {
 		sessionStorage.setItem('violet-passkey-later', '1');
 		later = true;
+	}
+
+	let unfiled = $state.raw<Paper[]>([]);
+	let asking = $state(false);
+
+	async function leave() {
+		unfiled = await papers.of(session.me?.name ?? '').catch(() => []);
+		if (unfiled.length > 0) asking = true;
+		else await signOut();
+	}
+
+	async function throwAndLeave() {
+		signingOut = true;
+		try {
+			for (const paper of unfiled) {
+				if ((await throwAway(api, papers, paper)).state === 'doubt') {
+					toasts.error(m.layout_unfiled_doubt());
+					return;
+				}
+			}
+		} catch (e) {
+			toasts.error(errorMessage(e, m.layout_sign_out_failed()));
+			return;
+		} finally {
+			signingOut = false;
+			asking = false;
+		}
+		await signOut();
 	}
 
 	async function signOut() {
@@ -156,7 +192,7 @@
 						id: 'sign-out',
 						label: m.layout_sign_out(),
 						icon: 'log-out' as const,
-						onselect: signOut,
+						onselect: leave,
 					},
 				]
 			: []),
@@ -229,6 +265,31 @@
 		{@render children()}
 	</div>
 </AppShell>
+{#if asking}
+	<Modal
+		title={m.layout_unfiled_title({ count: unfiled.length })}
+		tone="warn"
+		busy={signingOut}
+		onclose={() => (asking = false)}
+	>
+		{#snippet body()}{m.layout_unfiled_body()}{/snippet}
+		{#snippet footer()}
+			<Button variant="danger" disabled={signingOut} onclick={throwAndLeave}>
+				{m.layout_unfiled_throw()}
+			</Button>
+			<Button
+				variant="primary"
+				disabled={signingOut}
+				onclick={() => {
+					asking = false;
+					goto(resolve('/add'));
+				}}
+			>
+				{m.layout_unfiled_file()}
+			</Button>
+		{/snippet}
+	</Modal>
+{/if}
 <Toaster />
 <Hmm projectKey="violet" endpoint={meta.feedbackUrl} context={feedbackContext} />
 

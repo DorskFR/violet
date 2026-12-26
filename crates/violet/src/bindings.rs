@@ -2,7 +2,9 @@
 
 use ts_rs::{Config, TS};
 
-use crate::{account, activity, app, auth, connectors, documents, mail, scan, status, users};
+use crate::{
+	account, activity, app, auth, connectors, documents, inbox, mail, scan, status, users,
+};
 
 const FILE: &str = concat!(
 	env!("CARGO_MANIFEST_DIR"),
@@ -115,6 +117,8 @@ fn render() -> String {
 		scan::SessionView,
 		scan::ScanRequest,
 		scan::Finished,
+		inbox::filing::Ending,
+		inbox::filing::Became,
 	);
 	let digits: Vec<String> = violet_model::currency_digits()
 		.map(|(code, digits)| format!("{code}: {digits}"))

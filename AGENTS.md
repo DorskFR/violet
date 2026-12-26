@@ -29,7 +29,7 @@ This project follows kihon (`~/Documents/kihon`, from `github.com/DorskFR/kihon`
   rebuildable with `violet reindex`.
 - What a reindex cannot rebuild is in the store (`violet-core/src/store.rs`), outside the journal: login sessions,
   connectors with their passwords and saved sign-ins (all secret), the job queue, which mails and remote documents
-  were fetched and where the files waiting in the inbox came from. Postgres when `DATABASE_URL` is set, else
+  were fetched, where the files waiting in the inbox came from and which numbered filings are done. Postgres when `DATABASE_URL` is set, else
   `.state.sqlite` at the root. One SQL text serves both. Rows of a library carry its name, every query of a
   `LibraryState` filters by it, and a test shows one library never sees another's rows.
 - `VIOLET_TEST_DATABASE_URL=postgres://… make test` runs the tests on Postgres, a schema per test folder; CI does both.
