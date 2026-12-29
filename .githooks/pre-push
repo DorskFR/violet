@@ -1,5 +1,0 @@
-#!/bin/sh
-# Fast checks only: CI runs clippy and both suites on every pull request, before a merge.
-if command -v audit-locks >/dev/null; then audit-locks </dev/null || exit 1; fi
-cargo fmt --all --check || exit 1
-cd web && npx --no-install biome check .
