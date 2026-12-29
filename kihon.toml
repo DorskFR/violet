@@ -1,0 +1,3 @@
+web = "web"
+commit = ["rust-format", "web-format", "design"]
+push = ["holes", "rust-format", "web-format"]
